@@ -1,0 +1,20 @@
+[project]
+name = "invoice-pipeline"
+version = "0.1.0"
+requires-python = ">=3.14"
+dependencies = [
+    "anthropic>=2.17.0",
+    "langgraph>=1.2.25",
+    "pydantic>=2.14.4",
+    "pymupdf>=2.2",
+    "pyyaml>=6.0.4",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning"]

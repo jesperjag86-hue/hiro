@@ -1,0 +1,14 @@
+# Pipeline outputs (never commit)
+.run/
+.cache/
+
+# Invoices: never commit real ones. The synthetic samples are force-added
+# (see scripts/make_samples.py), new PDFs under .data/ stay untracked.
+.data/**/*.pdf
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.DS_Store
