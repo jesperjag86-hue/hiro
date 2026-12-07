@@ -40,24 +40,24 @@ def runtime(fake):
     return Runtime(cache=None, limiter=None, llamaparse=fake)
 
 
-def test_llamaparse_options_come_from_params(repo_root):
+def test_llamaparse_options_come_from_params(repo_root, sample_data):
     fake = FakeLlamaParse()
-    pdf = repo_root / ".data" / "acme_ab" / "invoice_2026_001.pdf"
+    pdf = sample_data / "acme_ab" / "invoice_2026_001.pdf"
     out = parse_pdf(str(pdf), ParseParams(engine="llamaparse", ocr=True, result_type="text", language="da"), runtime(fake))
     assert fake.options == {"result_type": "text", "disable_ocr": False, "language": "da",
                             "tier": "fast", "version": "latest"}
     assert out.result["page_count"] == 1 and "Total" in out.result["text"]
 
 
-def test_llamaparse_needs_result_type(repo_root):
-    pdf = repo_root / ".data" / "acme_ab" / "invoice_2026_001.pdf"
+def test_llamaparse_needs_result_type(repo_root, sample_data):
+    pdf = sample_data / "acme_ab" / "invoice_2026_001.pdf"
     with pytest.raises(ValueError, match="result_type"):
         parse_pdf(str(pdf), ParseParams(engine="llamaparse", result_type=None), runtime(FakeLlamaParse()))
 
 
-def test_missing_api_key_gives_clear_error(repo_root, monkeypatch):
+def test_missing_api_key_gives_clear_error(repo_root, monkeypatch, sample_data):
     monkeypatch.delenv("LLAMA_CLOUD_API_KEY", raising=False)
-    pdf = repo_root / ".data" / "acme_ab" / "invoice_2026_001.pdf"
+    pdf = sample_data / "acme_ab" / "invoice_2026_001.pdf"
     with pytest.raises(RuntimeError, match="LLAMA_CLOUD_API_KEY"):
         parse_pdf(str(pdf), ParseParams(engine="llamaparse", result_type="markdown"), runtime(None))
 

@@ -15,6 +15,17 @@ uv run python main.py --strict               # exit 2 if any hyperparameter went
 
 Run it twice: the second run is 100% cache hits and makes no LlamaParse or LLM calls. Tests never call an API: they parse locally and use fakes.
 
+## Sample invoices
+
+`.data/` is not in the repository. To create the 9 synthetic (fictional) sample invoices:
+
+```bash
+uv run python -m scripts.make_samples             # 3 simple ones
+uv run python -m scripts.make_realistic_invoices  # 6 realistic-looking ones
+```
+
+The tests generate their own copies, so they do not need `.data/`.
+
 ## Run as a service (Docker)
 
 ```bash
@@ -53,7 +64,7 @@ Which LLM a step uses is set per step in `hyperparams.py`: `method="llm"`, `prov
 ## Layout
 
 ```
-.data/<company>/*.pdf                       input (only synthetic samples are tracked)
+.data/<company>/*.pdf                       input (not in the repository; see "Sample invoices")
 .run/<timestamp>/                           one folder per run: open this to see results
   summary.md, summary.csv                   one row per PDF: dates, amounts, status, cache hit/miss, problems
   graph.png (graph.mmd, graph.json)         the graph used by this run

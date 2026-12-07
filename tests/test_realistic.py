@@ -9,8 +9,8 @@ from tests.conftest import extracted, run_one
 
 @pytest.mark.parametrize("config_name", ["rules", "llm"])
 @pytest.mark.parametrize("spec", sample_specs(), ids=lambda s: s.folder)
-def test_realistic_invoice_extracts(spec, config_name, repo_root, tmp_path, fake_llm):
-    pdf = repo_root / ".data" / spec.folder / spec.filename
+def test_realistic_invoice_extracts(spec, config_name, repo_root, tmp_path, fake_llm, sample_data):
+    pdf = sample_data / spec.folder / spec.filename
     out = run_one(pdf, get_config(config_name), tmp_path, fake_llm)
     assert out["status"] == "ok"
     assert extracted(out) == spec.expected()

@@ -106,7 +106,7 @@ def test_gemini_client_retries_rate_limits(monkeypatch):
     assert retry.attempts == 5 and retry.max_delay == 60.0
 
 
-def test_server_shares_the_rate_limits_across_requests():
+def test_server_shares_the_rate_limits_across_requests(sample_data):
     from main import build_graph
     from pipeline.app import AppSettings
     from pipeline.llm import ModelRateLimits
@@ -120,7 +120,7 @@ def test_server_shares_the_rate_limits_across_requests():
         from fastapi.testclient import TestClient
         from pathlib import Path
         c = TestClient(create_app(build_graph, get_config("rules"), AppSettings()))
-        pdf = (Path(__file__).resolve().parent.parent / ".data" / "acme_ab" / "invoice_2026_001.pdf").read_bytes()
+        pdf = (sample_data / "acme_ab" / "invoice_2026_001.pdf").read_bytes()
         for _ in range(2):
             c.post("/invoices", content=pdf, headers={"content-type": "application/pdf"})
     finally:

@@ -35,10 +35,10 @@ def test_health(client):
     assert c.get("/health").json() == {"status": "ok"}
 
 
-def test_upload_returns_result_and_stores_nothing(client, repo_root):
+def test_upload_returns_result_and_stores_nothing(client, repo_root, sample_data):
     c, cwd = client
     before = files_under(cwd)
-    r = upload(c, repo_root / ".data" / "fjallgren_konsult_ab" / "faktura_2026-0318.pdf")
+    r = upload(c, sample_data / "fjallgren_konsult_ab" / "faktura_2026-0318.pdf")
     assert r.status_code == 200
     body = r.json()
     assert body["status"] == "ok" and body["problems"] == []
@@ -50,9 +50,9 @@ def test_upload_returns_result_and_stores_nothing(client, repo_root):
     assert files_under(cwd) == before  # no run folder, no cache, no copy of the PDF
 
 
-def test_same_pdf_twice_is_computed_twice(client, repo_root):
+def test_same_pdf_twice_is_computed_twice(client, repo_root, sample_data):
     c, _ = client
-    pdf = repo_root / ".data" / "acme_ab" / "invoice_2026_001.pdf"
+    pdf = sample_data / "acme_ab" / "invoice_2026_001.pdf"
     upload(c, pdf)
     again = upload(c, pdf).json()
     assert {s["cache"] for s in again["steps"].values()} == {"miss"}
@@ -78,9 +78,9 @@ def test_broken_pdf_reports_failure(client, tmp_path):
     assert body["steps"]["parse"]["status"] == "error"
 
 
-def test_parallel_uploads(client, repo_root):
+def test_parallel_uploads(client, repo_root, sample_data):
     c, _ = client
-    pdfs = sorted((repo_root / ".data").glob("*/*.pdf"))[:6]
+    pdfs = sorted((sample_data).glob("*/*.pdf"))[:6]
     out = [None] * len(pdfs)
 
     def go(i, p):
@@ -94,17 +94,17 @@ def test_parallel_uploads(client, repo_root):
     assert all(o["status"] == "ok" for o in out)
 
 
-def test_llamaparse_gets_the_bytes(tmp_path, monkeypatch, repo_root, fake_llm):
+def test_llamaparse_gets_the_bytes(tmp_path, monkeypatch, repo_root, fake_llm, sample_data):
     monkeypatch.chdir(tmp_path)
     fake = FakeLlamaParse()
     api = create_app(build_graph, unlimited(hyperparams.PipelineConfig()), AppSettings(), llm=fake_llm, llamaparse=fake)
-    body = upload(TestClient(api), repo_root / ".data" / "acme_ab" / "invoice_2026_001.pdf").json()
+    body = upload(TestClient(api), sample_data / "acme_ab" / "invoice_2026_001.pdf").json()
     assert body["status"] == "ok" and body["invoice"]["total"] == 15625.0
     assert isinstance(fake.calls[0], bytes) and fake.extra_info == {"file_name": "invoice.pdf"}
     assert os.listdir(tmp_path) == []
 
 
-def test_request_reads_and_writes_no_files(repo_root, fake_llm):
+def test_request_reads_and_writes_no_files(repo_root, fake_llm, sample_data):
     """Record every file access (open, create, rename, delete) while requests
     are handled: there must be none, also for PDFs above multipart's 1 MB
     spooling limit and with the LlamaParse + LLM path."""
@@ -122,10 +122,10 @@ def test_request_reads_and_writes_no_files(repo_root, fake_llm):
 
     api = create_app(build_graph, unlimited(hyperparams.PipelineConfig()), AppSettings(), llm=fake_llm, llamaparse=FakeLlamaParse())
     c = TestClient(api)
-    first = repo_root / ".data" / "acme_ab" / "invoice_2026_001.pdf"
+    first = sample_data / "acme_ab" / "invoice_2026_001.pdf"
     upload(c, first)  # warm-up (in-process test client: FastAPI's own first-request setup)
 
-    pdf = (repo_root / ".data" / "kobberkilde_aps" / "faktura_10427.pdf").read_bytes()
+    pdf = (sample_data / "kobberkilde_aps" / "faktura_10427.pdf").read_bytes()
     big = pdf + b"\n%" + b"0" * (2 * 1024 * 1024)  # still a valid PDF, larger than 1 MB
     watch["on"] = True
     try:

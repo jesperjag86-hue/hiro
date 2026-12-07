@@ -3,7 +3,7 @@
 - All hyperparameter values live in `hyperparams.py` (root folder) and nowhere else. Never hard-code a model or setting in node code; read it from the node's params.
 - Every change to a node's code bumps that node's `version` in `pipeline/graph.invoice_nodes()` (part of the cache key), so old cache entries are not reused.
 - Never edit files in `.cache/` by hand. Delete a folder if an entry must go.
-- Never commit real invoices. Only the synthetic samples from `pipeline/samples.py` are tracked (`.data/**/*.pdf` is gitignored; samples were force-added).
+- Never commit `.data/` (gitignored): no invoices in the repository, not even the synthetic samples. Tests generate the samples themselves (`sample_data` fixture).
 - Run `uv run pytest` and `uv run python main.py --strict` before every PR; remove any parameter it reports as unused.
 - New node: function in `pipeline/nodes/`, its own frozen params class (with its values as defaults) + a `PipelineConfig` field in `hyperparams.py`, one `NodeSpec` in `pipeline/graph.invoice_nodes()` plus its edges in `main.invoice_graph` (the handoff reads its fields from the same node specs).
 - Changing `HandoffPayload` means regenerating `schemas/handoff.schema.json` (`uv run python -m scripts.make_samples`) and bumping the `schema_version` literal in `HandoffPayload`.

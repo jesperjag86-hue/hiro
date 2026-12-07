@@ -101,15 +101,28 @@ def repo_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+@pytest.fixture(scope="session")
+def sample_data(tmp_path_factory) -> Path:
+    """The 9 synthetic sample invoices, generated once per test session
+    (.data/ is not in the repository)."""
+    from pipeline.realistic import make_realistic
+    from pipeline.samples import make_samples
+
+    data = tmp_path_factory.mktemp("sample_data")
+    make_samples(data)
+    make_realistic(data)
+    return data
+
+
 @pytest.fixture
 def fake_llm():
     return FakeLLM()
 
 
 @pytest.fixture
-def workdir(tmp_path, repo_root):
+def workdir(tmp_path, sample_data):
     """A copy of the three basic sample invoices plus empty .run and .cache."""
     data = tmp_path / ".data"
     for company in ("acme_ab", "nordic_supply"):
-        shutil.copytree(repo_root / ".data" / company, data / company)
+        shutil.copytree(sample_data / company, data / company)
     return {"data": data, "runs": tmp_path / ".run", "cache": tmp_path / ".cache", "root": tmp_path}

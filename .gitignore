@@ -2,9 +2,9 @@
 .run/
 .cache/
 
-# Invoices: never commit real ones. The synthetic samples are force-added
-# (see scripts/make_samples.py), new PDFs under .data/ stay untracked.
-.data/**/*.pdf
+# Invoices are never committed. Generate the synthetic samples with
+# scripts/make_samples.py and scripts/make_realistic_invoices.py.
+.data/
 
 # Python
 __pycache__/

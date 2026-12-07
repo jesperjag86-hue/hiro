@@ -63,7 +63,7 @@ def test_llm_method_without_model_fails_per_pdf(workdir, fake_llm):
     assert "needs model" in rec["results"][0]["errors"][0]
 
 
-def test_code_version_bump_invalidates_only_that_node(tmp_path, repo_root, fake_llm):
+def test_code_version_bump_invalidates_only_that_node(tmp_path, repo_root, fake_llm, sample_data):
     from langgraph.graph import END, START, StateGraph
 
     from pipeline.cache import Cache
@@ -80,7 +80,7 @@ def test_code_version_bump_invalidates_only_that_node(tmp_path, repo_root, fake_
         g.add_edge(["extract_dates", "extract_amounts"], "handoff")
         g.add_edge("handoff", END)
         rt = Runtime(cache=Cache(tmp_path / ".cache"), limiter=RateLimiter(0), llm=fake_llm)
-        pdf = repo_root / ".data" / "acme_ab" / "invoice_2026_001.pdf"
+        pdf = sample_data / "acme_ab" / "invoice_2026_001.pdf"
         out = g.compile().invoke(
             {"pdf_path": str(pdf), "company": "acme_ab", "run_dir": str(tmp_path / ".run")},
             config={"configurable": {"runtime": rt}},

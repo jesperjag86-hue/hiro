@@ -9,21 +9,21 @@ from tests.conftest import extracted, run_one
 
 
 @pytest.mark.parametrize("config_name", ["rules", "llm"])
-def test_sample_invoice_matches_expected(config_name, repo_root, tmp_path, fake_llm):
+def test_sample_invoice_matches_expected(config_name, repo_root, tmp_path, fake_llm, sample_data):
     expected = json.loads((repo_root / "tests" / "expected" / "acme_ab" / "invoice_2026_001.json").read_text())
-    pdf = repo_root / ".data" / "acme_ab" / "invoice_2026_001.pdf"
+    pdf = sample_data / "acme_ab" / "invoice_2026_001.pdf"
     out = run_one(pdf, get_config(config_name), tmp_path, fake_llm)
     assert out["status"] == "ok"
     assert extracted(out) == expected
     assert out["warnings"] == []
 
 
-def test_all_samples_with_rules(repo_root, tmp_path):
+def test_all_samples_with_rules(repo_root, tmp_path, sample_data):
     want = {
         "invoice_2026_002": ("2026-11-15", "2026-12-15", "SEK", 8000.0, 2000.0, 10000.0),
         "invoice_8841": ("2026-11-21", "2026-12-05", "DKK", 1234.56, 308.64, 1543.2),
     }
-    for pdf in (repo_root / ".data").glob("*/*.pdf"):
+    for pdf in (sample_data).glob("*/*.pdf"):
         if pdf.stem in want:
             out = run_one(pdf, get_config("rules"), tmp_path)
             assert tuple(extracted(out).values()) == want[pdf.stem], pdf
