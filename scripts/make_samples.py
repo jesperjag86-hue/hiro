@@ -12,5 +12,5 @@ if __name__ == "__main__":
     root = Path(__file__).resolve().parent.parent
     for p in make_samples(root / ".data"):
         print(p.relative_to(root))
-    write_schema()
+    write_schema(root / "schemas" / "handoff.schema.json")
     print("schemas/handoff.schema.json")

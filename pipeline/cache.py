@@ -49,3 +49,16 @@ class Cache:
         p = self.path(node, key)
         atomic_write_json(p, record)
         return p
+
+
+class NoCache:
+    """Same interface as Cache, but never stores or finds anything."""
+
+    def path(self, node: str, key: str) -> None:
+        return None
+
+    def get(self, node: str, key: str) -> None:
+        return None
+
+    def put(self, node: str, key: str, record: dict[str, Any]) -> None:
+        return None

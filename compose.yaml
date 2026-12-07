@@ -1,0 +1,8 @@
+services:
+  invoice-pipeline:
+    build: .
+    ports:
+      - "${PORT:-8080}:8000"   # http://localhost:8080 (8000 is used by another project here)
+    env_file: .env          # LLAMA_CLOUD_API_KEY, LLAMA_CLOUD_BASE_URL, ANTHROPIC_API_KEY
+    read_only: true         # requests read and write no files; nothing can be stored
+    restart: unless-stopped

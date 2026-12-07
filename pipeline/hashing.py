@@ -1,10 +1,10 @@
 """Canonical JSON and cache keys.
 
-key = sha256(canonical_json({params class + fields, inputs, prompt text}))[:16]
+key = sha256(canonical_json({params class + fields, inputs}))[:16]
 
 - inputs is the PDF's SHA-256 for the parser, the upstream node's key otherwise,
   so a parser change invalidates every downstream key.
-- prompt text is included whenever the node uses a prompt file.
+- prompts are params fields (hyperparams.py), so editing one changes the key.
 """
 
 from __future__ import annotations
@@ -14,9 +14,6 @@ import json
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
 from typing import Any
-
-KEY_LENGTH = 16
-
 
 def canonical_json(obj: Any) -> str:
     """Sorted keys, no whitespace, UTF-8 kept as is."""
@@ -29,8 +26,8 @@ def params_payload(params: Any) -> dict[str, Any]:
     return {"class": type(params).__name__, "params": asdict(params)}
 
 
-def params_hash(params: Any) -> str:
-    return sha256_text(canonical_json(params_payload(params)))[:KEY_LENGTH]
+def params_hash(params: Any, *, length: int = 16) -> str:
+    return sha256_text(canonical_json(params_payload(params)))[:length]
 
 
 def sha256_text(text: str) -> str:
@@ -45,10 +42,11 @@ def file_sha256(path: str | Path) -> str:
     return h.hexdigest()
 
 
-def cache_key(params: Any, inputs: dict[str, str], prompt_text: str | None = None) -> str:
+def cache_key(
+    params: Any, inputs: dict[str, str], *, length: int = 16
+) -> str:
     payload = {
         "node": params_payload(params),
         "inputs": inputs,
-        "prompt": prompt_text,
     }
-    return sha256_text(canonical_json(payload))[:KEY_LENGTH]
+    return sha256_text(canonical_json(payload))[:length]

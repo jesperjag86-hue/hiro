@@ -1,11 +1,14 @@
 import json
+from pathlib import Path
 
-from pipeline.hyperparams import AmountParams, DateParams, PipelineConfig
-from pipeline.runner import run_pipeline
+from dataclasses import replace
+
+from tests.conftest import get_config, run_pipeline
 
 
 def llm_cfg(**amounts):
-    return PipelineConfig(dates=DateParams(method="llm"), amounts=AmountParams(method="llm", **amounts))
+    cfg = get_config("llm")
+    return replace(cfg, amounts=replace(cfg.amounts, **amounts))
 
 
 def run(cfg, w, llm):
@@ -51,13 +54,65 @@ def test_run_folder_record(workdir, fake_llm):
     assert on_disk["summary"]["pdfs"] == 3
 
     inv = run_dir / "acme_ab" / "invoice_2026_001"
-    assert sorted(p.name for p in inv.iterdir()) == ["amounts.json", "dates.json", "handoff.json", "parse.json"]
-    pointer = json.loads((inv / "parse.json").read_text())
-    assert pointer["cache"] == "miss" and "result" not in pointer
-    cached = json.loads(open(pointer["cache_path"]).read())
-    assert cached["key"] == pointer["key"] and cached["result"]["page_count"] == 1
+    assert sorted(p.name for p in inv.iterdir()) == [
+        "1_parse.md", "2_dates.json", "3_amounts.json", "handoff.json", "nodes.json"]
+    assert "Invoice date: 2026-11-03" in (inv / "1_parse.md").read_text()
+    assert json.loads((inv / "2_dates.json").read_text()) == {"invoice_date": "2026-11-03", "due_date": "2026-12-03"}
+    assert json.loads((inv / "3_amounts.json").read_text())["total"] == 15625.0
+    nodes = json.loads((inv / "nodes.json").read_text())
+    assert [nodes[n]["cache"] for n in ("parse", "dates", "amounts")] == ["miss"] * 3
+    cached = json.loads(open(nodes["parse"]["cache_path"]).read())
+    assert cached["key"] == nodes["parse"]["key"] and cached["result"]["page_count"] == 1
+
+
+def test_run_summary_table(workdir, fake_llm):
+    run(llm_cfg(), workdir, fake_llm)
+    rec = run(llm_cfg(), workdir, fake_llm)
+    run_dir = Path(rec["run_dir"])
+    import csv
+    rows = list(csv.DictReader(open(run_dir / "summary.csv")))
+    assert [r["pdf"] for r in rows] == [
+        "acme_ab/invoice_2026_001.pdf", "acme_ab/invoice_2026_002.pdf", "nordic_supply/invoice_8841.pdf"]
+    assert rows[0]["total"] == "15625.0" and rows[0]["status"] == "ok"
+    assert rows[0]["cache"] == "parse hit, dates hit, amounts hit"
+    md = (run_dir / "summary.md").read_text()
+    assert "| acme_ab/invoice_2026_001.pdf | ok | 2026-11-03 |" in md
+
+
+def test_failed_node_has_no_result_file_but_is_reported(tmp_path, fake_llm):
+    data = tmp_path / ".data" / "x_co"
+    data.mkdir(parents=True)
+    (data / "broken.pdf").write_bytes(b"not a pdf")
+    rec = run_pipeline(llm_cfg(), data_dir=tmp_path / ".data", run_root=tmp_path / ".run",
+                       cache_root=tmp_path / ".cache", llm=fake_llm)
+    inv = Path(rec["run_dir"]) / "x_co" / "broken"
+    assert sorted(p.name for p in inv.iterdir()) == ["handoff.json", "nodes.json"]
+    nodes = json.loads((inv / "nodes.json").read_text())
+    assert nodes["parse"]["status"] == "error" and nodes["dates"]["status"] == "skipped"
+    assert "broken.pdf" in (Path(rec["run_dir"]) / "summary.md").read_text()
 
 
 def test_cache_has_no_temp_files_left(workdir, fake_llm):
     run(llm_cfg(), workdir, fake_llm)
     assert not [p for p in workdir["cache"].rglob("*") if p.name.endswith(".tmp")]
+
+
+def test_graph_is_stored_with_each_run(workdir, fake_llm):
+    rec = run(llm_cfg(), workdir, fake_llm)
+    run_dir = Path(rec["run_dir"])
+    png = (run_dir / "graph.png").read_bytes()
+    assert png.startswith(b"\x89PNG") and len(png) > 5000
+    mermaid = (run_dir / "graph.mmd").read_text()
+    assert "graph TD" in mermaid and "extract_amounts" in mermaid
+
+    graph = json.loads((run_dir / "graph.json").read_text())
+    by_name = {n["name"]: n for n in graph["nodes"]}
+    assert {"discover", "parse", "extract_dates", "extract_amounts", "handoff"} <= set(by_name)
+    assert by_name["extract_amounts"]["params"]["class"] == "AmountParams"
+    assert "params" not in by_name["handoff"]
+    assert {"source": "discover", "target": "process_invoice:parse", "conditional": True} in graph["edges"]
+    assert rec["graph"]["structure_hash"] == graph["structure_hash"]
+
+    # Same wiring, different hyperparameters: same structure hash.
+    other = run(llm_cfg(currency_default="EUR"), workdir, fake_llm)
+    assert other["graph"]["structure_hash"] == rec["graph"]["structure_hash"]

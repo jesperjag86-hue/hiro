@@ -6,56 +6,58 @@ from pathlib import Path
 
 import pymupdf
 
-SAMPLES: dict[str, list[str]] = {
-    "acme_ab/invoice_2026_001.pdf": [
-        "ACME AB",
-        "Storgatan 12, 111 22 Stockholm, Sweden",
-        "VAT no: SE556677889901",
-        "",
-        "INVOICE",
-        "Invoice no: 2026-001",
-        "Invoice date: 2026-11-03",
-        "Due date: 2026-12-03",
-        "Customer: Hiro ApS",
-        "",
-        "Consulting services, October 2026     10 h x 1,250.00",
-        "",
-        "Subtotal: 12,500.00 SEK",
-        "VAT 25%: 3,125.00 SEK",
-        "Total: 15,625.00 SEK",
-    ],
-    "acme_ab/invoice_2026_002.pdf": [
-        "ACME AB",
-        "VAT no: SE556677889901",
-        "",
-        "INVOICE",
-        "Invoice no: 2026-002",
-        "Invoice date: 15.11.2026",
-        "Payment due: 15.12.2026",
-        "",
-        "Software licence, 12 months",
-        "",
-        "Net amount: 8,000.00 SEK",
-        "VAT (25%): 2,000.00 SEK",
-        "Amount due: 10,000.00 SEK",
-    ],
-    "nordic_supply/invoice_8841.pdf": [
-        "Nordic Supply ApS",
-        "Industrivej 4, 8000 Aarhus C",
-        "CVR: 12345678",
-        "",
-        "FAKTURA",
-        "Fakturanr.: 8841",
-        "Fakturadato: 21-11-2026",
-        "Forfaldsdato: 05-12-2026",
-        "",
-        "Kontorartikler",
-        "",
-        "Subtotal ekskl. moms: 1.234,56 kr.",
-        "Moms 25%: 308,64 kr.",
-        "I alt: 1.543,20 DKK",
-    ],
-}
+def basic_samples() -> dict[str, list[str]]:
+    """Relative PDF path -> text lines of the three basic sample invoices."""
+    return {
+        "acme_ab/invoice_2026_001.pdf": [
+            "ACME AB",
+            "Storgatan 12, 111 22 Stockholm, Sweden",
+            "VAT no: SE556677889901",
+            "",
+            "INVOICE",
+            "Invoice no: 2026-001",
+            "Invoice date: 2026-11-03",
+            "Due date: 2026-12-03",
+            "Customer: Hiro ApS",
+            "",
+            "Consulting services, October 2026     10 h x 1,250.00",
+            "",
+            "Subtotal: 12,500.00 SEK",
+            "VAT 25%: 3,125.00 SEK",
+            "Total: 15,625.00 SEK",
+        ],
+        "acme_ab/invoice_2026_002.pdf": [
+            "ACME AB",
+            "VAT no: SE556677889901",
+            "",
+            "INVOICE",
+            "Invoice no: 2026-002",
+            "Invoice date: 15.11.2026",
+            "Payment due: 15.12.2026",
+            "",
+            "Software licence, 12 months",
+            "",
+            "Net amount: 8,000.00 SEK",
+            "VAT (25%): 2,000.00 SEK",
+            "Amount due: 10,000.00 SEK",
+        ],
+        "nordic_supply/invoice_8841.pdf": [
+            "Nordic Supply ApS",
+            "Industrivej 4, 8000 Aarhus C",
+            "CVR: 12345678",
+            "",
+            "FAKTURA",
+            "Fakturanr.: 8841",
+            "Fakturadato: 21-11-2026",
+            "Forfaldsdato: 05-12-2026",
+            "",
+            "Kontorartikler",
+            "",
+            "Subtotal ekskl. moms: 1.234,56 kr.",
+            "Moms 25%: 308,64 kr.",
+            "I alt: 1.543,20 DKK",
+        ],
+    }
 
 
 def write_invoice_pdf(path: Path, lines: list[str]) -> Path:
@@ -73,7 +75,7 @@ def write_invoice_pdf(path: Path, lines: list[str]) -> Path:
 
 
 def make_samples(data_dir: Path) -> list[Path]:
-    return [write_invoice_pdf(data_dir / rel, lines) for rel, lines in SAMPLES.items()]
+    return [write_invoice_pdf(data_dir / rel, lines) for rel, lines in basic_samples().items()]
 
 
 def make_bulk(data_dir: Path, n: int, company: str = "bulk_co") -> list[Path]:

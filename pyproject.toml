@@ -4,10 +4,14 @@ version = "0.1.0"
 requires-python = ">=3.14"
 dependencies = [
     "anthropic>=2.17.0",
+    "fastapi>=0.165.2",
+    "google-genai>=3.7.0",
     "langgraph>=1.2.25",
+    "llama-cloud-services>=0.6.94",
     "pydantic>=2.14.4",
     "pymupdf>=2.2",
-    "pyyaml>=6.0.4",
+    "python-dotenv>=1.2.4",
+    "uvicorn[standard]>=0.56.0",
 ]
 
 [dependency-groups]
