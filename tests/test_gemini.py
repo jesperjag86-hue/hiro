@@ -1,4 +1,4 @@
-"""Gemini as an LLM provider (fake Google client: no network, no API key)."""
+"""Gemini as an LLM provider (mocked Google SDK client: no network, no API key)."""
 
 from types import SimpleNamespace
 
@@ -9,7 +9,7 @@ from pipeline.llm import GeminiLLM, LLMError
 from pipeline.nodes.amounts import InvoiceAmounts
 from pipeline.nodes.dates import InvoiceDates
 from pipeline.runtime import Runtime
-from tests.conftest import FakeLLM, extracted, get_config, run_pipeline
+from tests.conftest import get_config, run_pipeline
 
 
 class FakeModels:
@@ -59,24 +59,21 @@ def test_runtime_picks_client_by_provider():
         rt.client_for("openai")
 
 
-def test_gemini_config_end_to_end(workdir):
-    fake = FakeLLM()
-    rec = run_pipeline(get_config("llm"), data_dir=workdir["data"], run_root=workdir["runs"],
-                       cache_root=workdir["cache"], llm=fake)
+def test_gemini_end_to_end_uses_one_model_per_step(workdir, mock_gemini):
+    rec = run_pipeline(get_config(), data_dir=workdir["data"], run_root=workdir["runs"], cache_root=workdir["cache"])
     assert rec["summary"]["ok"] == 3
-    assert fake.models_used == {"gemma-4-31b-it", "gemini-3.5-flash-lite"}
+    assert mock_gemini.models_used == {"gemma-4-31b-it", "gemini-3.5-flash-lite"}
     assert rec["params_check"] == {"unused": {}, "not_run": []}
 
 
-def test_provider_is_part_of_the_cache_key(workdir):
-    run_pipeline(get_config("llm"), data_dir=workdir["data"], run_root=workdir["runs"],
-                 cache_root=workdir["cache"], llm=FakeLLM())
-    cfg = get_config("llm")
+def test_provider_and_model_are_part_of_the_cache_key():
     from dataclasses import replace
-    switched = replace(cfg, dates=replace(cfg.dates, provider="anthropic", model="claude-haiku-5-5"))
-    rec = run_pipeline(switched, data_dir=workdir["data"], run_root=workdir["runs"],
-                       cache_root=workdir["cache"], llm=FakeLLM())
-    assert all(r["cache"] == {"parse": "hit", "dates": "miss", "amounts": "hit"} for r in rec["results"])
+    from pipeline.hashing import cache_key
+
+    dates = hyperparams.PipelineConfig().dates
+    key = cache_key(dates, {"upstream": "x"})
+    assert cache_key(replace(dates, provider="anthropic"), {"upstream": "x"}) != key
+    assert cache_key(replace(dates, model="gemini-3.5-flash-lite"), {"upstream": "x"}) != key
 
 
 def test_missing_gemini_key_fails_per_pdf_not_the_run(workdir):
@@ -86,15 +83,10 @@ def test_missing_gemini_key_fails_per_pdf_not_the_run(workdir):
     assert "GEMINI_API_KEY is not set" in rec["results"][0]["errors"][0]
 
 
-def test_rules_variant_has_no_provider():
-    cfg = get_config("rules")
-    assert cfg.dates.provider is None and cfg.amounts.provider is None
-
-
 def test_each_llm_step_has_its_own_free_tier_model():
     cfg = hyperparams.PipelineConfig()
-    assert (cfg.dates.method, cfg.dates.provider, cfg.dates.model) == ("llm", "gemini", "gemma-4-31b-it")
-    assert (cfg.amounts.method, cfg.amounts.provider, cfg.amounts.model) == ("llm", "gemini", "gemini-3.5-flash-lite")
+    assert (cfg.dates.provider, cfg.dates.model) == ("gemini", "gemma-4-31b-it")
+    assert (cfg.amounts.provider, cfg.amounts.model) == ("gemini", "gemini-3.5-flash-lite")
     limits = cfg.run.llm_requests_per_minute
     assert cfg.dates.model in limits and cfg.amounts.model in limits
 
@@ -106,7 +98,7 @@ def test_gemini_client_retries_rate_limits(monkeypatch):
     assert retry.attempts == 5 and retry.max_delay == 60.0
 
 
-def test_server_shares_the_rate_limits_across_requests(sample_data):
+def test_server_shares_the_rate_limits_across_requests(sample_data, mock_gemini):
     from main import build_graph
     from pipeline.app import AppSettings
     from pipeline.llm import ModelRateLimits
@@ -119,7 +111,7 @@ def test_server_shares_the_rate_limits_across_requests(sample_data):
     try:
         from fastapi.testclient import TestClient
         from pathlib import Path
-        c = TestClient(create_app(build_graph, get_config("rules"), AppSettings()))
+        c = TestClient(create_app(build_graph, get_config("llm"), AppSettings()))
         pdf = (sample_data / "acme_ab" / "invoice_2026_001.pdf").read_bytes()
         for _ in range(2):
             c.post("/invoices", content=pdf, headers={"content-type": "application/pdf"})

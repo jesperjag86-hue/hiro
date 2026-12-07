@@ -2,7 +2,7 @@
 table, totals box and footer. All companies, people, addresses and bank
 details are fictional.
 
-    uv run python -m scripts.make_realistic_invoices
+    uv run python -m dummy_data
 """
 
 from __future__ import annotations
@@ -14,6 +14,8 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 import pymupdf
+
+from .answers import write_expected
 
 
 
@@ -439,6 +441,15 @@ def make_realistic(
     data_dir: Path,
     specs: list[InvoiceSpec] | None = None,
     style: InvoicePageStyle | None = None,
+    json_only: bool = False,
 ) -> list[Path]:
+    """The realistic sample PDFs plus their expected-answer JSON files.
+    ``json_only``: write only the JSON files (keeps existing PDFs, and so their cache keys)."""
     specs = sample_specs() if specs is None else specs
-    return [render(s, data_dir / s.folder / s.filename, style) for s in specs]
+    written = []
+    for s in specs:
+        pdf = data_dir / s.folder / s.filename
+        if not json_only:
+            written.append(render(s, pdf, style))
+        written.append(write_expected(pdf, s.expected()))
+    return written

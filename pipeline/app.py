@@ -15,7 +15,7 @@ from types import ModuleType
 from typing import TYPE_CHECKING, Any, Callable
 
 from .graph import invoice_nodes
-from .runner import run_pipeline
+from .runner import run_pipeline, score_line
 
 if TYPE_CHECKING:
     from hyperparams import PipelineConfig
@@ -43,9 +43,11 @@ def load_config(hyperparams: ModuleType) -> PipelineConfig:
     return hyperparams.PipelineConfig()
 
 
-def run(build_graph: GraphBuilder, cfg: PipelineConfig, **kwargs: Any) -> dict[str, Any]:
-    """Build the graph for cfg and run it. kwargs go to run_pipeline."""
-    return run_pipeline(build_graph(cfg), cfg, invoice_nodes(), **kwargs)
+def run(build_graph: GraphBuilder, cfg: PipelineConfig, evaluate: bool = False, **kwargs: Any) -> dict[str, Any]:
+    """Build the graph for cfg and run it. ``evaluate`` adds the development-only
+    evaluation nodes (answer files). kwargs go to run_pipeline."""
+    graph = build_graph(cfg, evaluate=True) if evaluate else build_graph(cfg)
+    return run_pipeline(graph, cfg, invoice_nodes(), **kwargs)
 
 
 def load_env(path: str | Path) -> list[str]:
@@ -111,6 +113,7 @@ def cli(
     record = run(
         build_graph,
         cfg,
+        evaluate=True,  # development run: score against the answer files next to the PDFs
         data_dir=args.data,
         run_root=args.runs,
         cache_root=args.cache,
@@ -133,6 +136,8 @@ def report(record: dict[str, Any]) -> list[str]:
     )
     for f in s["failures"]:
         print(f"  FAIL {f['pdf_path']}: {json.dumps(f['errors'])}", file=sys.stderr)
+    if "score" in record:
+        print(f"Accuracy: {score_line(record['score'])}")
 
     check = record["params_check"]
     unused = [f"{node}.{name}" for node, names in check["unused"].items() for name in names]

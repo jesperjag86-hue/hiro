@@ -18,7 +18,6 @@ from .llm import LLMClient, LLMResult, ModelRateLimits, RateLimiter, default_llm
 class Runtime:
     cache: Cache
     limiter: RateLimiter | ModelRateLimits  # acquire(model) before every LLM call
-    llm: LLMClient | None = None  # set: used for every provider (tests use a fake here)
     llm_factories: dict[str, Callable[[], LLMClient]] = field(default_factory=lambda: default_llm_factories(2))
     # Downstream LLM agent: called with every validated handoff payload.
     downstream: Callable[[dict[str, Any]], None] | None = None
@@ -31,8 +30,6 @@ class Runtime:
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def client_for(self, provider: str) -> LLMClient:
-        if self.llm is not None:
-            return self.llm
         with self._lock:
             if provider not in self._clients:
                 if provider not in self.llm_factories:

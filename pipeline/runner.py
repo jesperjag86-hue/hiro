@@ -17,7 +17,7 @@ from .params import node_params, trackable_fields
 
 if TYPE_CHECKING:
     from hyperparams import PipelineConfig
-from .llm import LLMClient, ModelRateLimits, default_llm_factories
+from .llm import ModelRateLimits, default_llm_factories
 from .runtime import Runtime
 
 
@@ -137,8 +137,21 @@ def export_graph(
     return {"structure_hash": structure_hash, "files": ["graph.mmd", "graph.json", "graph.png"]}
 
 
-def summary_rows(results: list[dict[str, Any]], data_dir: Path) -> list[dict[str, Any]]:
-    """One row per PDF: where it is, what was extracted, how it went."""
+def correct_cell(evaluation: dict[str, Any] | None) -> str:
+    """'6/6', '5/6 (wrong: net)', or '' when there is no answer file."""
+    if not evaluation or not evaluation.get("answer_file"):
+        return ""
+    wrong = [k for k, v in evaluation["keys"].items() if not v["correct"]]
+    cell = f"{evaluation['correct']}/{evaluation['total']}"
+    return f"{cell} (wrong: {', '.join(wrong)})" if wrong else cell
+
+
+def summary_rows(
+    results: list[dict[str, Any]], data_dir: Path, evaluations: dict[str, dict] | None = None
+) -> list[dict[str, Any]]:
+    """One row per PDF: where it is, what was extracted, how it went, and (in
+    development runs) how many keys match its answer file."""
+    evaluations = evaluations or {}
     rows = []
     for r in results:
         pdf = Path(r["pdf_path"])
@@ -156,19 +169,27 @@ def summary_rows(results: list[dict[str, Any]], data_dir: Path) -> list[dict[str
             "vat": r.get("vat"),
             "total": r.get("total"),
             "cache": ", ".join(f"{n} {c}" for n, c in r.get("cache", {}).items() if c),
+            "correct": correct_cell(evaluations.get(r["pdf_path"])),
             "problems": "; ".join(r["errors"] + r.get("warnings", [])),
         })
     return rows
 
 
-def write_summary(run_dir: Path, results: list[dict[str, Any]], data_dir: Path) -> None:
+def write_summary(
+    run_dir: Path,
+    results: list[dict[str, Any]],
+    data_dir: Path,
+    evaluations: dict[str, dict] | None = None,
+    score: dict[str, Any] | None = None,
+) -> None:
     """summary.csv (spreadsheets) and summary.md (readable in an editor)."""
     import csv
 
-    rows = summary_rows(results, data_dir)
-    columns = ["pdf", "status", "invoice_date", "due_date", "currency", "net", "vat", "total", "cache", "problems"]
+    rows = summary_rows(results, data_dir, evaluations)
+    columns = ["pdf", "status", "invoice_date", "due_date", "currency", "net", "vat", "total", "cache",
+               *(["correct"] if score else []), "problems"]
     with open(run_dir / "summary.csv", "w", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=columns)
+        writer = csv.DictWriter(fh, fieldnames=columns, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
 
@@ -185,7 +206,19 @@ def write_summary(run_dir: Path, results: list[dict[str, Any]], data_dir: Path) 
         "|" + "---|" * len(columns),
     ]
     lines += ["| " + " | ".join(cell(row[c]) for c in columns) + " |" for row in rows]
+    if score:
+        lines += ["", "## Accuracy against the answer files", "", score_line(score), "",
+                  "| key | correct | accuracy |", "|---|---|---|"]
+        lines += [f"| {k} | {v['correct']}/{v['total']} | {v['accuracy']:.0%} |" for k, v in score["per_key"].items()]
     (run_dir / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def score_line(score: dict[str, Any]) -> str:
+    """One line, e.g. 'all keys right: 8/9 invoices | invoice_date 9/9 | net 8/9 | ...'."""
+    if not score["with_answer_file"]:
+        return "no answer files found (<name>.json next to the PDFs)"
+    keys = " | ".join(f"{k} {v['correct']}/{v['total']}" for k, v in score["per_key"].items())
+    return f"all keys right: {score['all_keys_correct']}/{score['with_answer_file']} invoices | {keys}"
 
 
 def run_pipeline(
@@ -197,7 +230,6 @@ def run_pipeline(
     data_dir: str | Path = ".data",
     run_root: str | Path = ".run",
     cache_root: str | Path = ".cache",
-    llm: LLMClient | None = None,
     downstream: Callable[[dict[str, Any]], None] | None = None,
     llamaparse: Callable[..., Any] | None = None,
     max_concurrency: int | None = None,
@@ -228,7 +260,6 @@ def run_pipeline(
         cache=Cache(cache_root),
         limiter=ModelRateLimits.from_settings(cfg.run),
         llm_factories=default_llm_factories(cfg.run.llm_retries),
-        llm=llm,
         downstream=downstream,
         llamaparse=llamaparse,
     )
@@ -241,7 +272,11 @@ def run_pipeline(
     record["finished_at"] = datetime.now(timezone.utc).isoformat()
     record["summary"] = summarize(results, rt.llm_calls)
     record["params_check"] = params_check(cfg, results)
-    write_summary(run_dir, results, Path(data_dir))
+    evaluations = {e["pdf_path"]: e for e in final.get("evaluations", [])}
+    if "score" in final:  # development runs (evaluate=True)
+        record["score"] = final["score"]
+        record["evaluations"] = sorted(evaluations.values(), key=lambda e: e["pdf_path"])
+    write_summary(run_dir, results, Path(data_dir), evaluations, final.get("score"))
     record["results"] = results
     atomic_write_json(run_dir / "run.json", record)
     return record
@@ -253,7 +288,6 @@ def run_in_memory(
     pdf_bytes: bytes,
     file_name: str,
     *,
-    llm: LLMClient | None = None,
     llamaparse: Callable[..., Any] | None = None,
     limiter: ModelRateLimits | None = None,
 ) -> dict[str, Any]:
@@ -265,7 +299,6 @@ def run_in_memory(
         cache=NoCache(),
         limiter=limiter or ModelRateLimits.from_settings(cfg.run),
         llm_factories=default_llm_factories(cfg.run.llm_retries),
-        llm=llm,
         llamaparse=llamaparse,
         persist=False,
     )

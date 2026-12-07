@@ -1,10 +1,14 @@
-"""Synthetic invoice PDFs for tests and demos. Never real invoices."""
+"""The 3 basic synthetic invoices (plain text lines) and bulk invoices for tests.
+Fictional data only, never real invoices."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 import pymupdf
+
+from .answers import expected, write_expected
+
 
 def basic_samples() -> dict[str, list[str]]:
     """Relative PDF path -> text lines of the three basic sample invoices."""
@@ -60,6 +64,15 @@ def basic_samples() -> dict[str, list[str]]:
     }
 
 
+def basic_expected() -> dict[str, dict]:
+    """The correct extraction for each basic sample (same keys as basic_samples())."""
+    return {
+        "acme_ab/invoice_2026_001.pdf": expected("2026-11-03", "2026-12-03", "SEK", 12500.0, 3125.0, 15625.0),
+        "acme_ab/invoice_2026_002.pdf": expected("2026-11-15", "2026-12-15", "SEK", 8000.0, 2000.0, 10000.0),
+        "nordic_supply/invoice_8841.pdf": expected("2026-11-21", "2026-12-05", "DKK", 1234.56, 308.64, 1543.2),
+    }
+
+
 def write_invoice_pdf(path: Path, lines: list[str]) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     doc = pymupdf.open()
@@ -74,8 +87,17 @@ def write_invoice_pdf(path: Path, lines: list[str]) -> Path:
     return path
 
 
-def make_samples(data_dir: Path) -> list[Path]:
-    return [write_invoice_pdf(data_dir / rel, lines) for rel, lines in basic_samples().items()]
+def make_samples(data_dir: Path, json_only: bool = False) -> list[Path]:
+    """The 3 basic sample PDFs plus their expected-answer JSON files.
+    ``json_only``: write only the JSON files (keeps existing PDFs, and so their cache keys)."""
+    written = []
+    answers = basic_expected()
+    for rel, lines in basic_samples().items():
+        pdf = data_dir / rel
+        if not json_only:
+            written.append(write_invoice_pdf(pdf, lines))
+        written.append(write_expected(pdf, answers[rel]))
+    return written
 
 
 def make_bulk(data_dir: Path, n: int, company: str = "bulk_co") -> list[Path]:
@@ -93,5 +115,8 @@ def make_bulk(data_dir: Path, n: int, company: str = "bulk_co") -> list[Path]:
             f"VAT 25%: {net * 0.25:.2f} EUR",
             f"Total: {net * 1.25:.2f} EUR",
         ]
-        paths.append(write_invoice_pdf(data_dir / company / f"invoice_{i:04d}.pdf", lines))
+        pdf = write_invoice_pdf(data_dir / company / f"invoice_{i:04d}.pdf", lines)
+        write_expected(pdf, expected(f"2026-10-{1 + i % 28:02d}", f"2026-11-{1 + i % 28:02d}", "EUR",
+                                     round(net, 2), round(net * 0.25, 2), round(net * 1.25, 2)))
+        paths.append(pdf)
     return paths

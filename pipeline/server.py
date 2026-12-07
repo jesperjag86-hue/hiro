@@ -33,7 +33,7 @@ def create_app(
     build_graph: Callable[[PipelineConfig], Any],
     cfg: PipelineConfig,
     app: AppSettings,
-    **runtime: Any,  # tests: llm=..., llamaparse=... fakes
+    **runtime: Any,  # tests: llamaparse=... fake, limiter=...
 ) -> FastAPI:
     graph = build_graph(cfg)
     preload_libraries(cfg)
@@ -109,7 +109,7 @@ def preload_libraries(cfg: PipelineConfig) -> None:
     modules = {"pymupdf"}
     if cfg.parse.engine == "llamaparse":
         modules.add("llama_cloud_services")
-    providers = {p.provider for p in (cfg.dates, cfg.amounts) if p.method == "llm"}
+    providers = {cfg.dates.provider, cfg.amounts.provider}
     if "anthropic" in providers:
         modules.add("anthropic")
     if "gemini" in providers:

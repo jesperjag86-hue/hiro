@@ -1,7 +1,9 @@
-import json
-from pathlib import Path
+"""Caching, run folders and the run summary (LLM: mocked Gemini SDK)."""
 
+import csv
+import json
 from dataclasses import replace
+from pathlib import Path
 
 from tests.conftest import get_config, run_pipeline
 
@@ -11,41 +13,41 @@ def llm_cfg(**amounts):
     return replace(cfg, amounts=replace(cfg.amounts, **amounts))
 
 
-def run(cfg, w, llm):
-    return run_pipeline(cfg, data_dir=w["data"], run_root=w["runs"], cache_root=w["cache"], llm=llm)
+def run(cfg, w):
+    return run_pipeline(cfg, data_dir=w["data"], run_root=w["runs"], cache_root=w["cache"])
 
 
-def test_second_run_is_all_hits_and_no_llm_calls(workdir, fake_llm):
-    first = run(llm_cfg(), workdir, fake_llm)
+def test_second_run_is_all_hits_and_no_llm_calls(workdir, mock_gemini):
+    first = run(llm_cfg(), workdir)
     assert first["summary"]["cache_misses"] == 9
-    assert fake_llm.calls == 6 == first["summary"]["llm_calls"]
+    assert len(mock_gemini.calls) == 6 == first["summary"]["llm_calls"]
     assert first["summary"]["input_tokens"] == 600
 
-    second = run(llm_cfg(), workdir, fake_llm)
+    second = run(llm_cfg(), workdir)
     s = second["summary"]
     assert s["cache_hit_rate"] == 1.0 and s["cache_misses"] == 0
-    assert s["llm_calls"] == 0 and fake_llm.calls == 6
+    assert s["llm_calls"] == 0 and len(mock_gemini.calls) == 6
     assert s["input_tokens"] == 0
 
 
-def test_changing_amount_params_reuses_parse_and_dates(workdir, fake_llm):
-    run(llm_cfg(), workdir, fake_llm)
-    rec = run(llm_cfg(currency_default="EUR"), workdir, fake_llm)
+def test_changing_amount_params_reuses_parse_and_dates(workdir, mock_gemini):
+    run(llm_cfg(), workdir)
+    rec = run(llm_cfg(currency_default="EUR"), workdir)
     for r in rec["results"]:
         assert (r["hits"], r["misses"]) == (2, 1)
     assert rec["summary"]["llm_calls"] == 3
 
 
-def test_renamed_pdf_still_hits_cache(workdir, fake_llm):
-    run(llm_cfg(), workdir, fake_llm)
+def test_renamed_pdf_still_hits_cache(workdir, mock_gemini):
+    run(llm_cfg(), workdir)
     src = workdir["data"] / "acme_ab" / "invoice_2026_001.pdf"
     src.rename(src.with_name("renamed.pdf"))
-    rec = run(llm_cfg(), workdir, fake_llm)
+    rec = run(llm_cfg(), workdir)
     assert rec["summary"]["cache_misses"] == 0
 
 
-def test_run_folder_record(workdir, fake_llm):
-    rec = run(llm_cfg(), workdir, fake_llm)
+def test_run_folder_record(workdir, mock_gemini):
+    rec = run(llm_cfg(), workdir)
     run_dir = workdir["runs"] / rec["run_dir"].split("/")[-1]
     on_disk = json.loads((run_dir / "run.json").read_text())
     assert set(on_disk["hyperparameters"]) == {"parse", "dates", "amounts"}
@@ -65,11 +67,10 @@ def test_run_folder_record(workdir, fake_llm):
     assert cached["key"] == nodes["parse"]["key"] and cached["result"]["page_count"] == 1
 
 
-def test_run_summary_table(workdir, fake_llm):
-    run(llm_cfg(), workdir, fake_llm)
-    rec = run(llm_cfg(), workdir, fake_llm)
+def test_run_summary_table(workdir, mock_gemini):
+    run(llm_cfg(), workdir)
+    rec = run(llm_cfg(), workdir)
     run_dir = Path(rec["run_dir"])
-    import csv
     rows = list(csv.DictReader(open(run_dir / "summary.csv")))
     assert [r["pdf"] for r in rows] == [
         "acme_ab/invoice_2026_001.pdf", "acme_ab/invoice_2026_002.pdf", "nordic_supply/invoice_8841.pdf"]
@@ -79,12 +80,12 @@ def test_run_summary_table(workdir, fake_llm):
     assert "| acme_ab/invoice_2026_001.pdf | ok | 2026-11-03 |" in md
 
 
-def test_failed_node_has_no_result_file_but_is_reported(tmp_path, fake_llm):
+def test_failed_node_has_no_result_file_but_is_reported(tmp_path):
     data = tmp_path / ".data" / "x_co"
     data.mkdir(parents=True)
     (data / "broken.pdf").write_bytes(b"not a pdf")
     rec = run_pipeline(llm_cfg(), data_dir=tmp_path / ".data", run_root=tmp_path / ".run",
-                       cache_root=tmp_path / ".cache", llm=fake_llm)
+                       cache_root=tmp_path / ".cache")
     inv = Path(rec["run_dir"]) / "x_co" / "broken"
     assert sorted(p.name for p in inv.iterdir()) == ["handoff.json", "nodes.json"]
     nodes = json.loads((inv / "nodes.json").read_text())
@@ -92,13 +93,13 @@ def test_failed_node_has_no_result_file_but_is_reported(tmp_path, fake_llm):
     assert "broken.pdf" in (Path(rec["run_dir"]) / "summary.md").read_text()
 
 
-def test_cache_has_no_temp_files_left(workdir, fake_llm):
-    run(llm_cfg(), workdir, fake_llm)
+def test_cache_has_no_temp_files_left(workdir, mock_gemini):
+    run(llm_cfg(), workdir)
     assert not [p for p in workdir["cache"].rglob("*") if p.name.endswith(".tmp")]
 
 
-def test_graph_is_stored_with_each_run(workdir, fake_llm):
-    rec = run(llm_cfg(), workdir, fake_llm)
+def test_graph_is_stored_with_each_run(workdir, mock_gemini):
+    rec = run(llm_cfg(), workdir)
     run_dir = Path(rec["run_dir"])
     png = (run_dir / "graph.png").read_bytes()
     assert png.startswith(b"\x89PNG") and len(png) > 5000
@@ -114,5 +115,5 @@ def test_graph_is_stored_with_each_run(workdir, fake_llm):
     assert rec["graph"]["structure_hash"] == graph["structure_hash"]
 
     # Same wiring, different hyperparameters: same structure hash.
-    other = run(llm_cfg(currency_default="EUR"), workdir, fake_llm)
+    other = run(llm_cfg(currency_default="EUR"), workdir)
     assert other["graph"]["structure_hash"] == rec["graph"]["structure_hash"]

@@ -1,5 +1,5 @@
-from pipeline.realistic import sample_specs
-from pipeline.samples import basic_samples
+from dummy_data.realistic import sample_specs
+from dummy_data.basic import basic_samples
 
 
 def test_sample_data_layout(sample_data):
@@ -7,6 +7,8 @@ def test_sample_data_layout(sample_data):
     pdfs = {p.relative_to(data).as_posix() for p in data.glob("*/*.pdf")}
     expected = set(basic_samples()) | {f"{s.folder}/{s.filename}" for s in sample_specs()}
     assert pdfs == expected
+    for pdf in pdfs:  # every invoice has its answer file next to it
+        assert (data / pdf).with_suffix(".json").is_file(), pdf
 
 
 def test_outputs_are_gitignored(repo_root):

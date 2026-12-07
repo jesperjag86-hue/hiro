@@ -20,11 +20,21 @@ Run it twice: the second run is 100% cache hits and makes no LlamaParse or LLM c
 `.data/` is not in the repository. To create the 9 synthetic (fictional) sample invoices:
 
 ```bash
-uv run python -m scripts.make_samples             # 3 simple ones
-uv run python -m scripts.make_realistic_invoices  # 6 realistic-looking ones
+uv run python -m dummy_data               # all 9 into .data/ (3 simple, 6 realistic-looking)
+uv run python -m dummy_data --json-only   # only the answer files, existing PDFs untouched
 ```
 
-The tests generate their own copies, so they do not need `.data/`.
+Everything that creates dummy data lives in `dummy_data/` (`basic.py`, `realistic.py`, `answers.py`); it is not part of the pipeline and not in the Docker image.
+
+Next to each `<name>.pdf` the scripts write `<name>.json`: the correct answer for that invoice (`invoice_date`, `due_date`, `currency`, `net`, `vat`, `total`), to compare with what the pipeline extracted (`3_amounts.json`, `2_dates.json` or `handoff.json` in the run folder). The pipeline only reads `*.pdf`, so the answer files are never used as input. `--json-only` writes just the answer files and leaves existing PDFs alone (a regenerated PDF has new bytes, so its cached results would not be reused).
+
+The tests generate their own copies, so they do not need `.data/`; they check the pipeline's output against these answer files.
+
+## Accuracy (development runs)
+
+`uv run python main.py` adds two evaluation nodes to the graph (`pipeline/evaluate.py`): `evaluate` after `handoff` in every invoice branch compares the result with `<name>.json` next to the PDF and writes `eval.json` into the invoice's run folder; `score` after all branches computes accuracy per key. Dates and currency must match exactly (currency ignoring case), amounts within 0.01; a missing value counts as wrong. Invoices without an answer file are not scored.
+
+The result is printed (`Accuracy: all keys right: 8/9 invoices | invoice_date 9/9 | net 8/9 | ...`), stored in `run.json` (`score`, `evaluations`) next to the hyperparameters and their hashes, and shown in `summary.md` (a `correct` column per PDF, e.g. `5/6 (wrong: net)`, and a per-key table). The Docker server builds the graph without these nodes (`build_graph(cfg)`; the CLI uses `build_graph(cfg, evaluate=True)`).
 
 ## Run as a service (Docker)
 
@@ -64,7 +74,7 @@ Which LLM a step uses is set per step in `hyperparams.py`: `method="llm"`, `prov
 ## Layout
 
 ```
-.data/<company>/*.pdf                       input (not in the repository; see "Sample invoices")
+.data/<company>/*.pdf (+ *.json answers)    input (not in the repository; see "Sample invoices")
 .run/<timestamp>/                           one folder per run: open this to see results
   summary.md, summary.csv                   one row per PDF: dates, amounts, status, cache hit/miss, problems
   graph.png (graph.mmd, graph.json)         the graph used by this run
@@ -75,6 +85,7 @@ Which LLM a step uses is set per step in `hyperparams.py`: `method="llm"`, `prov
     3_amounts.json                          {"currency": ..., "net": ..., "vat": ..., "total": ...}
     handoff.json                            the payload sent to the downstream agent
     nodes.json                              per step: status, cache hit/miss, timing, error
+    eval.json                               development runs: each key, expected vs got, correct?
 .cache/<node>/<key>/result.json             reuse store (never needs opening): a step with the same
                                             input and settings is loaded from here instead of re-run
 ```

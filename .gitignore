@@ -2,8 +2,8 @@
 .run/
 .cache/
 
-# Invoices are never committed. Generate the synthetic samples with
-# scripts/make_samples.py and scripts/make_realistic_invoices.py.
+# Invoices are never committed. Generate the dummy invoices with
+# `uv run python -m dummy_data`.
 .data/
 
 # Python

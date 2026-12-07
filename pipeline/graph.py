@@ -38,12 +38,14 @@ class InvoiceState(TypedDict, total=False):  # one branch = one PDF
     dates: dict
     amounts: dict
     results: Annotated[list[dict], operator.add]
+    evaluations: Annotated[list[dict], operator.add]  # development runs only
 
 
-class InvoiceOutput(TypedDict):
-    # Only results flow back to the outer graph; returning run_dir etc. from
-    # every parallel branch would conflict in the parent state.
+class InvoiceOutput(TypedDict, total=False):
+    # Only results (and evaluations) flow back to the outer graph; returning
+    # run_dir etc. from every parallel branch would conflict in the parent state.
     results: Annotated[list[dict], operator.add]
+    evaluations: Annotated[list[dict], operator.add]
 
 
 class RunState(TypedDict, total=False):  # the whole run
@@ -51,6 +53,8 @@ class RunState(TypedDict, total=False):  # the whole run
     run_dir: str
     pdfs: list[dict]
     results: Annotated[list[dict], operator.add]  # merged from all branches
+    evaluations: Annotated[list[dict], operator.add]  # development runs only
+    score: dict  # development runs only: accuracy against the answer files
 
 
 def list_pdfs(state: RunState) -> dict[str, Any]:
@@ -88,9 +92,8 @@ def invoice_nodes() -> tuple[NodeSpec, ...]:
     """The hashed, cached nodes of the per-invoice graph."""
     return (
         NodeSpec("parse", parse_pdf, "parsed", None, "parse", version="3"),  # 2: llamaparse, 3: tier
-        NodeSpec("dates", extract_dates, "dates", "parsed", "extract_dates", version="1"),
-        # 2: Nordic labels, 3: markdown tables, 4: several labels per line
-        NodeSpec("amounts", extract_amounts, "amounts", "parsed", "extract_amounts", version="4"),
+        NodeSpec("dates", extract_dates, "dates", "parsed", "extract_dates", version="2"),  # 2: LLM only
+        NodeSpec("amounts", extract_amounts, "amounts", "parsed", "extract_amounts", version="5"),  # 5: LLM only
     )
 
 

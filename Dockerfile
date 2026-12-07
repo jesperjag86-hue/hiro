@@ -15,7 +15,6 @@ RUN uv sync --frozen --no-dev --no-install-project
 
 COPY main.py hyperparams.py ./
 COPY pipeline ./pipeline
-COPY schemas ./schemas
 # Bytecode is compiled now, so Python never tries to write __pycache__ at runtime.
 RUN python -m compileall -q main.py hyperparams.py pipeline
 

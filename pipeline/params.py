@@ -27,7 +27,7 @@ def trackable_fields(params: Any) -> list[str]:
 def require_llm_settings(params: Any) -> None:
     missing = [f for f in ("provider", "model", "system_prompt", "prompt") if not getattr(params, f)]
     if missing:
-        raise ValueError(f"{type(params).__name__}: method='llm' needs {', '.join(missing)}")
+        raise ValueError(f"{type(params).__name__}: needs {', '.join(missing)}")
     if "{text}" not in params.prompt:
         raise ValueError(f"{type(params).__name__}: prompt must contain {{text}} for the invoice text")
 

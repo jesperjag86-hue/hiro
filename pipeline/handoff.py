@@ -2,13 +2,11 @@
 
 Each branch builds one ``HandoffPayload``, validates it, writes it to
 ``handoff.json`` in the run folder and passes it to ``Runtime.downstream``
-(if set). The JSON Schema lives in ``schemas/handoff.schema.json``.
+(if set). ``HandoffPayload`` is the contract: every payload is validated against it.
 """
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from typing import Any, Callable, Literal
 
 from langchain_core.runnables import RunnableConfig
@@ -41,15 +39,6 @@ class HandoffPayload(BaseModel):
     total: float | None
     warnings: list[str]
     nodes: dict[str, NodeStatus]
-
-
-def handoff_json_schema() -> dict[str, Any]:
-    return HandoffPayload.model_json_schema()
-
-
-def write_schema(path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(handoff_json_schema(), indent=2) + "\n", encoding="utf-8")
 
 
 def build_payload(state: dict[str, Any], node_fields: dict[str, str]) -> HandoffPayload:

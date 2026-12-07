@@ -62,23 +62,18 @@ def test_missing_api_key_gives_clear_error(repo_root, monkeypatch, sample_data):
         parse_pdf(str(pdf), ParseParams(engine="llamaparse", result_type="markdown"), runtime(None))
 
 
-def test_llamaparse_config_end_to_end(workdir, fake_llm):
+def test_llamaparse_config_end_to_end(workdir, mock_gemini):
     fake = FakeLlamaParse()
-    rec = run_pipeline(unlimited(hyperparams.PipelineConfig()), data_dir=workdir["data"], run_root=workdir["runs"],
-                       cache_root=workdir["cache"], llm=fake_llm, llamaparse=fake)
+    cfg = unlimited(hyperparams.PipelineConfig())  # LlamaParse (fake) + Gemini (mocked)
+    rec = run_pipeline(cfg, data_dir=workdir["data"], run_root=workdir["runs"],
+                       cache_root=workdir["cache"], llamaparse=fake)
     assert rec["summary"]["ok"] == 3 and len(fake.calls) == 3
     assert rec["params_check"] == {"unused": {}, "not_run": []}
-    # Cached: a second run sends nothing to LlamaParse.
-    run_pipeline(unlimited(hyperparams.PipelineConfig()), data_dir=workdir["data"], run_root=workdir["runs"],
-                 cache_root=workdir["cache"], llm=fake_llm, llamaparse=fake)
-    assert len(fake.calls) == 3
-
-
-def test_llamaparse_settings_flagged_when_using_pymupdf(workdir, fake_llm):
-    cfg = get_config("rules")
-    cfg = replace(cfg, parse=replace(cfg.parse, result_type="markdown"))
-    rec = run_pipeline(cfg, data_dir=workdir["data"], run_root=workdir["runs"], cache_root=workdir["cache"], llm=fake_llm)
-    assert rec["params_check"]["unused"] == {"parse": ["result_type"]}
+    # Cached: a second run sends nothing to LlamaParse or Gemini.
+    calls = len(mock_gemini.calls)
+    run_pipeline(cfg, data_dir=workdir["data"], run_root=workdir["runs"],
+                 cache_root=workdir["cache"], llamaparse=fake)
+    assert len(fake.calls) == 3 and len(mock_gemini.calls) == calls
 
 
 def test_load_env_skips_empty_and_keeps_existing(tmp_path, monkeypatch):
@@ -93,37 +88,3 @@ def test_load_env_skips_empty_and_keeps_existing(tmp_path, monkeypatch):
     assert "ANTHROPIC_API_KEY" not in os.environ
     assert os.environ["KEEP_ME"] == "from-shell"
     monkeypatch.delenv("LLAMA_CLOUD_API_KEY")
-
-
-def test_markdown_tables_extract_with_rules():
-    from pipeline.nodes.amounts import extract_amounts_rules
-    from pipeline.nodes.dates import extract_dates_rules
-
-    md = """| Fakturadatum  | **2026-11-03** |
-| Förfallodatum | **2026-12-03** |
-| Summa exkl. moms   | 55 460,00 SEK |
-| ------------------ | ------------- |
-| Moms 25 %          | 13 865,00 SEK |
-| **Att betala SEK** | **69 325,00** |"""
-    assert extract_dates_rules(md) == {"invoice_date": "2026-11-03", "due_date": "2026-12-03"}
-    assert extract_amounts_rules(md, "DKK") == {"currency": "SEK", "net": 55460.0, "vat": 13865.0, "total": 69325.0}
-
-
-def test_fast_tier_output_with_merged_lines():
-    """LlamaParse "fast" can put several totals on one line and use headings."""
-    from pipeline.nodes.amounts import extract_amounts_rules
-
-    md = """| Hiro ApS | Fakturadatum | 2026-11-03 |
-Summa exkl. moms 55 460,00 SEK Moms 25 % 13 865,00 SEK
-
-# Att betala SEK 69 325,00
-
-Fjällgren Konsult AB | Org.nr 559183-4402 | Momsreg.nr SE559183440201"""
-    assert extract_amounts_rules(md, "DKK") == {"currency": "SEK", "net": 55460.0, "vat": 13865.0, "total": 69325.0}
-
-
-def test_registration_numbers_are_not_amounts():
-    from pipeline.nodes.amounts import extract_amounts_rules
-
-    md = "Thornbury | VAT Reg. No. GB 318 4471 09\nNet total 9,230.00 GBP\nVAT @ 20% 1,846.00\nTotal 11,076.00"
-    assert extract_amounts_rules(md, "GBP")["vat"] == 1846.0

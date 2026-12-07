@@ -25,12 +25,11 @@ class ParseParams:
 
 @dataclass(frozen=True)
 class DateParams:
-    method: str = "llm"  # "llm" or "rules"
-    provider: str | None = "gemini"  # "gemini" or "anthropic" (Claude); API keys in .env
+    provider: str = "gemini"  # "gemini" or "anthropic" (Claude); API keys in .env
     # Gemma 4 31B: free tier 30 RPM / 14,400 per day. Check the exact ID with
     # `uv run python -m scripts.list_gemini_models`.
-    model: str | None = "gemma-4-31b-it"
-    system_prompt: str | None = """\
+    model: str = "gemma-4-31b-it"
+    system_prompt: str = """\
 You extract dates from the text of one invoice.
 
 Return:
@@ -39,15 +38,14 @@ Return:
 
 Write dates as YYYY-MM-DD. Numeric dates on these invoices are day-first (DD-MM-YYYY, DD.MM.YYYY, DD/MM/YYYY) unless the year comes first. Use null for a date the invoice does not state or imply; never guess.
 """
-    prompt: str | None = "<invoice>\n{text}\n</invoice>"  # {text} = the parsed invoice text
+    prompt: str = "<invoice>\n{text}\n</invoice>"  # {text} = the parsed invoice text
 
 
 @dataclass(frozen=True)
 class AmountParams:
-    method: str = "llm"  # "llm" or "rules"
-    provider: str | None = "gemini"  # "gemini" or "anthropic" (Claude); API keys in .env
-    model: str | None = "gemini-3.5-flash-lite"  # free tier 15 RPM / 500 per day
-    system_prompt: str | None = """\
+    provider: str = "gemini"  # "gemini" or "anthropic" (Claude); API keys in .env
+    model: str = "gemini-3.5-flash-lite"  # free tier 15 RPM / 500 per day
+    system_prompt: str = """\
 You extract the money amounts from the text of one invoice.
 
 Return:
@@ -58,7 +56,7 @@ Return:
 
 Write amounts as plain numbers with a dot as decimal separator (1.234,56 becomes 1234.56). Ignore VAT numbers, company registration numbers and bank details. Use null for an amount the invoice does not state; never guess.
 """
-    prompt: str | None = "<invoice>\n{text}\n</invoice>"  # {text} = the parsed invoice text
+    prompt: str = "<invoice>\n{text}\n</invoice>"  # {text} = the parsed invoice text
     currency_default: str = "DKK"
 
 
