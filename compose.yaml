@@ -30,6 +30,9 @@ services:
       PUBLIC_URL: http://localhost:${PORT:-8080}
     read_only: true         # writes only to its volume
     volumes: ["runs-data:/data"]
+    depends_on:
+      hiro-pipeline:
+        condition: service_healthy
     expose:
       - "8001"
     healthcheck:
@@ -44,11 +47,13 @@ services:
     image: invoice-pipeline-web
     ports:
       - "${PORT:-8080}:8080"   # 8000 is used by another project on this machine
-    depends_on:
+    depends_on:   # restart: nginx keeps the addresses it found at start, so restart it with them
       hiro-pipeline:
         condition: service_healthy
+        restart: true
       hiro-runs:
         condition: service_healthy
+        restart: true
     read_only: true
     tmpfs:
       - /tmp                # nginx scratch space (pid, temp files), in memory

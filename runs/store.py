@@ -198,9 +198,14 @@ class RunStore:
             run_id, "UPDATE runs SET status = 'STORED', stored_at = ? WHERE id = ? AND status = 'READY'", (now_iso(),)
         )
 
-    def back_to_waiting(self) -> int:
-        """After a restart: runs that were being read are read again."""
+    def back_to_waiting(self, run_id: str | None = None) -> int:
+        """RUNNING -> STAGED: one run (the pipeline was not reachable), or all of them
+        (after a restart: the runs that were being read are read again)."""
         with self.conn() as c:
+            if run_id:
+                return c.execute(
+                    "UPDATE runs SET status = 'STAGED', reads = reads - 1 WHERE id = ? AND status = 'RUNNING'", (run_id,)
+                ).rowcount
             return c.execute("UPDATE runs SET status = 'STAGED' WHERE status = 'RUNNING'").rowcount
 
     def open_count(self) -> int:

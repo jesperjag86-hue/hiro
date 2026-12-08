@@ -15,7 +15,11 @@ from .settings import RunServiceSettings
 
 
 class ReadFailed(Exception):
-    """The pipeline could not be asked (not reachable, refused the file). Shown to employees."""
+    """The pipeline refused the file or answered nonsense. Shown to employees."""
+
+
+class PipelineDown(ReadFailed):
+    """The pipeline could not be reached (e.g. still starting): the run waits and is tried again."""
 
 
 # (pdf bytes, file name) -> the pipeline's answer (InvoiceResponse); raises ReadFailed
@@ -38,8 +42,12 @@ class PipelineClient:
                 body = response.read()
         except urllib.error.HTTPError as e:
             raise ReadFailed(f"the pipeline refused the file ({_detail(e.read()) or f'HTTP {e.code}'})") from e
-        except (urllib.error.URLError, TimeoutError, OSError) as e:
-            raise ReadFailed("the pipeline could not be reached") from e
+        except TimeoutError as e:  # reached, but no answer in time: retrying could cost again
+            raise ReadFailed(f"the pipeline did not answer within {self.settings.pipeline_timeout:g} seconds") from e
+        except (urllib.error.URLError, OSError) as e:
+            if isinstance(getattr(e, "reason", None), TimeoutError):
+                raise ReadFailed(f"the pipeline did not answer within {self.settings.pipeline_timeout:g} seconds") from e
+            raise PipelineDown("the pipeline could not be reached") from e
         try:
             answer = json.loads(body)
         except ValueError as e:

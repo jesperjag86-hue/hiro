@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from runs.horizon import HttpAnswer
 from runs.multipart import parse_form
-from runs.reading import PipelineClient, ReadFailed, result_line
+from runs.reading import PipelineClient, PipelineDown, ReadFailed, result_line
 from runs.service import create_service
 from runs.settings import RunServiceSettings
 
@@ -183,7 +183,7 @@ def test_read_again_reads_the_pdf_with_the_settings_now_and_updates_the_card(tmp
 def test_a_failed_read_still_reaches_the_board_and_can_be_stored(tmp_path):
     for read_result, error in [
         (answer("failed", ["parse: LLAMA_CLOUD_API_KEY is not set"]), "parse: LLAMA_CLOUD_API_KEY is not set"),
-        (ReadFailed("the pipeline could not be reached"), "the pipeline could not be reached"),
+        (ReadFailed("the pipeline refused the file (HTTP 502)"), "the pipeline refused the file (HTTP 502)"),
     ]:
         horizon = FakeHorizon()
         api = create_service(settings(tmp_path / error[:5]), read=FakePipeline(read_result), send=horizon,
@@ -257,6 +257,48 @@ def test_horizons_demo_controls(hiro, tmp_path):
         assert c.get("/demo/status", headers=demo).status_code == 404
 
 
+def test_a_run_shows_as_reading_only_once_its_read_starts(tmp_path):
+    """One read at a time: the others stay waiting (Staging on the board), and a demo
+    reset while they wait leaves nothing behind."""
+    started, release = threading.Event(), threading.Event()
+
+    def slow(pdf, file_name):
+        started.set()
+        release.wait(5)
+        return answer()
+
+    horizon = FakeHorizon()
+    api = create_service(settings(tmp_path, read_workers=1), read=slow, send=horizon, start_worker=False)
+    with TestClient(api) as client:
+        deliver(client, [("a.pdf", PDF)])
+        deliver(client, [("b.pdf", PDF)])
+        api.state.worker.run_once()
+        assert started.wait(5)
+        status = {r["title"]: r["status"] for r in client.get("/api/runs").json()["runs"]}
+        assert status == {"a.pdf": "RUNNING", "b.pdf": "STAGED"}  # b waits its turn
+        api.state.worker.run_once()  # a second round doesn't queue b twice
+        client.post("/demo/reset", headers={"x-demo-token": "demo"})
+        release.set()
+        api.state.worker._pool.shutdown(wait=True)
+        assert client.get("/api/runs").json() == {"runs": []}
+    reading = [c for c in horizon.calls if c[2] == {"status": "RUNNING"}]
+    assert len(reading) == 1  # only a was ever reported as Running
+
+
+def test_while_the_pipeline_cannot_be_reached_the_run_waits_and_is_tried_again(hiro):
+    client, state, horizon, _ = hiro
+    pipeline = FakePipeline(PipelineDown("the pipeline could not be reached"), answer())
+    state.worker.read = pipeline
+    deliver(client, [("a.pdf", PDF)])
+    state.worker.run_once(wait=True)  # the pipeline is still starting
+    r = client.get("/api/runs").json()["runs"][0]
+    assert r["status"] == "STAGED" and r["error"] is None and r["reads"] == 0
+    state.worker.run_once(wait=True)  # next round: it is up
+    r = client.get(f"/api/runs/{r['id']}").json()
+    assert r["status"] == "READY" and r["error"] is None and r["reads"] == 1
+    assert [u.get("status") for u in horizon.updates(r["id"])] == ["RUNNING", "RUNNING", "READY"]
+
+
 def test_result_line():
     assert result_line(answer()) == ("DKK 1,250.00, due 2026-12-20. Ready to approve.", None)
     assert result_line(answer("partial"))[0] == "DKK 1,250.00, due 2026-12-20. Some values could not be read. Needs a manual check."
@@ -315,5 +357,5 @@ def test_pipeline_client_posts_the_pdf_and_explains_failures():
                 client(PDF, "a.pdf")
     finally:
         server.shutdown()
-    with pytest.raises(ReadFailed, match="could not be reached"):
+    with pytest.raises(PipelineDown, match="could not be reached"):
         PipelineClient(RunServiceSettings(pipeline_url="http://127.0.0.1:9", pipeline_timeout=2))(PDF, "a.pdf")

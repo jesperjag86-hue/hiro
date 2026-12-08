@@ -7,7 +7,7 @@ import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 
 from .horizon import Horizon
-from .reading import Read, ReadFailed, failed_line, result_line
+from .reading import PipelineDown, Read, ReadFailed, failed_line, result_line
 from .settings import RunServiceSettings
 from .store import Run, RunStore
 
@@ -21,6 +21,10 @@ class Worker:
         self.paused = False  # Horizon's demo control "Pause AI apps": waiting runs stay waiting
         self.log = logging.getLogger("hiro.runs.worker")
         self._pool = ThreadPoolExecutor(max_workers=settings.read_workers, thread_name_prefix="hiro-read")
+        # Runs handed to the pool: they stay STAGED (Staging on the board) until a
+        # reading thread actually starts them, so nothing shows as Reading while it waits.
+        self._queued: set[str] = set()
+        self._queued_lock = threading.Lock()
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -32,8 +36,11 @@ class Worker:
         futures: list[Future[None]] = []
         if not self.paused:
             for run in self.store.waiting():
-                if self.store.start(run.id):  # STAGED -> RUNNING, at most once
-                    futures.append(self._pool.submit(self._read, run))
+                with self._queued_lock:
+                    if run.id in self._queued:
+                        continue
+                    self._queued.add(run.id)
+                futures.append(self._pool.submit(self._read, run))
         self.horizon.flush()
         if wait:
             for f in futures:
@@ -41,6 +48,16 @@ class Worker:
             self.horizon.flush()
 
     def _read(self, run: Run) -> None:
+        try:
+            # Paused meanwhile: stays waiting. Gone (demo reset) or taken: nothing to do.
+            if self.paused or not self.store.start(run.id):  # STAGED -> RUNNING, at most once
+                return
+            self._read_now(run)
+        finally:
+            with self._queued_lock:
+                self._queued.discard(run.id)
+
+    def _read_now(self, run: Run) -> None:
         self.horizon.reading(run)
         self.wake()  # the card moves to Running now, not after the read
         answer, error = None, None
@@ -48,6 +65,11 @@ class Worker:
             pdf = self.store.pdf_path(run.id).read_bytes()
             answer = self.read(pdf, run.title)
             result, error = result_line(answer)
+        except PipelineDown:
+            # Not the invoice's fault: it waits (its card stays in Running) and is tried next round.
+            self.log.warning("The pipeline could not be reached; %s waits and is tried again", run.id)
+            self.store.back_to_waiting(run.id)
+            return
         except ReadFailed as e:
             error, result = str(e), failed_line(str(e))
         except Exception as e:  # unexpected: still finish the run, so a person sees it
