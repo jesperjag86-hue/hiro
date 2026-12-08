@@ -17,9 +17,13 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING, Any, Callable
 
+from urllib.parse import unquote
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel
 
+from .handoff import HandoffPayload
 from .llm import ModelRateLimits
 from .runner import run_in_memory
 
@@ -27,6 +31,28 @@ if TYPE_CHECKING:
     from hyperparams import PipelineConfig
 
     from .app import AppSettings
+
+
+class StepReport(BaseModel):
+    """One step of the pipeline for this invoice (see pipeline/cached.py)."""
+
+    status: str
+    cache: str | None = None
+    key: str | None = None
+    seconds: float | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    used_params: list[str] | None = None
+    error: str | None = None
+
+
+class InvoiceResponse(BaseModel):
+    """What POST /invoices returns (documented at /openapi.json)."""
+
+    status: str
+    invoice: HandoffPayload
+    steps: dict[str, StepReport]
+    problems: list[str]
 
 
 def create_app(
@@ -47,7 +73,7 @@ def create_app(
     def health() -> dict[str, Any]:
         return {"status": "ok"}
 
-    @api.post("/invoices")
+    @api.post("/invoices", response_model=InvoiceResponse, response_model_exclude_none=True)
     async def process_invoice(request: Request) -> dict[str, Any]:
         """Send the PDF as the raw request body (Content-Type: application/pdf)."""
         if request.headers.get("content-type", "").split(";")[0].strip() != "application/pdf":
@@ -62,7 +88,7 @@ def create_app(
         if not data.startswith(b"%PDF"):
             raise HTTPException(400, "The body is not a PDF")
 
-        name = request.headers.get("x-filename", "invoice.pdf")
+        name = unquote(request.headers.get("x-filename", "invoice.pdf"))  # the page URL-encodes it
         result = await run_in_threadpool(run_in_memory, graph, cfg, data, name, **runtime)
         return {
             "status": result["status"],

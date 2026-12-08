@@ -104,12 +104,12 @@ def test_graph_is_stored_with_each_run(workdir, mock_gemini):
     png = (run_dir / "graph.png").read_bytes()
     assert png.startswith(b"\x89PNG") and len(png) > 5000
     mermaid = (run_dir / "graph.mmd").read_text()
-    assert "graph TD" in mermaid and "extract_amounts" in mermaid
+    assert "graph TD" in mermaid and "amounts" in mermaid
 
     graph = json.loads((run_dir / "graph.json").read_text())
     by_name = {n["name"]: n for n in graph["nodes"]}
-    assert {"discover", "parse", "extract_dates", "extract_amounts", "handoff"} <= set(by_name)
-    assert by_name["extract_amounts"]["params"]["class"] == "AmountParams"
+    assert {"discover", "parse", "dates", "amounts", "handoff"} <= set(by_name)
+    assert by_name["amounts"]["params"]["class"] == "AmountParams"
     assert "params" not in by_name["handoff"]
     assert {"source": "discover", "target": "process_invoice:parse", "conditional": True} in graph["edges"]
     assert rec["graph"]["structure_hash"] == graph["structure_hash"]

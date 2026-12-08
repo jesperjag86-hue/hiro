@@ -10,24 +10,33 @@ from langgraph.graph import END, START, StateGraph
 import hyperparams
 from pipeline.app import cli
 from pipeline.evaluate import evaluate_invoice, score_run
-from pipeline.graph import InvoiceOutput, InvoiceState, RunState, add_invoice_nodes, fan_out, list_pdfs
+from pipeline.cached import step
+from pipeline.graph import InvoiceOutput, InvoiceState, RunState, compile_graph, fan_out, list_pdfs
+from pipeline.handoff import handoff
+from pipeline.nodes.amounts import extract_amounts
+from pipeline.nodes.dates import extract_dates
+from pipeline.nodes.parse import parse_pdf
 
 
 def invoice_graph(cfg, evaluate=False):
-    """One PDF: parse -> {extract_dates, extract_amounts} -> handoff [-> evaluate]."""
+    """One PDF: parse -> {dates, amounts} -> handoff [-> evaluate].
+    A step reads the output of the step before it; its name is its hyperparameter section."""
     g = StateGraph(InvoiceState, output_schema=InvoiceOutput)
-    add_invoice_nodes(g, cfg)
+    g.add_node(step("parse", parse_pdf, cfg.parse))
+    g.add_node(step("dates", extract_dates, cfg.dates))
+    g.add_node(step("amounts", extract_amounts, cfg.amounts))
+    g.add_node("handoff", handoff)  # to the downstream agent
     g.add_edge(START, "parse")
-    g.add_edge("parse", "extract_dates")
-    g.add_edge("parse", "extract_amounts")
-    g.add_edge(["extract_dates", "extract_amounts"], "handoff")
+    g.add_edge("parse", "dates")
+    g.add_edge("parse", "amounts")
+    g.add_edge(["dates", "amounts"], "handoff")
     if evaluate:  # development only: compare with the answer file next to the PDF
         g.add_node("evaluate", evaluate_invoice)
         g.add_edge("handoff", "evaluate")
         g.add_edge("evaluate", END)
     else:
         g.add_edge("handoff", END)
-    return g.compile()
+    return compile_graph(g, cfg)
 
 
 def build_graph(cfg, evaluate=False):

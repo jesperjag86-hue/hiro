@@ -7,7 +7,7 @@ Each branch builds one ``HandoffPayload``, validates it, writes it to
 
 from __future__ import annotations
 
-from typing import Any, Callable, Literal
+from typing import Any, Literal
 
 from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel, ConfigDict
@@ -24,33 +24,49 @@ class NodeStatus(BaseModel):
     error: str | None = None
 
 
+class InvoiceValues(BaseModel):
+    """The values the pipeline extracts from an invoice. Filled from the step
+    results by field name; answer files (<name>.json) use the same names."""
+
+    model_config = ConfigDict(extra="forbid")
+    invoice_date: str | None = None
+    due_date: str | None = None
+    currency: str | None = None
+    net: float | None = None
+    vat: float | None = None
+    total: float | None = None
+
+
 class HandoffPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    schema_version: Literal["1"] = "1"  # bump with any change to this model
     company: str
     pdf_path: str
     status: Literal["ok", "partial", "failed"]
-    invoice_date: str | None
-    due_date: str | None
-    currency: str | None
-    net: float | None
-    vat: float | None
-    total: float | None
+    values: InvoiceValues
     warnings: list[str]
     nodes: dict[str, NodeStatus]
 
 
-def build_payload(state: dict[str, Any], node_fields: dict[str, str]) -> HandoffPayload:
-    """``node_fields`` maps node name -> state field holding its envelope."""
-    envelopes = {node: state.get(field) or {} for node, field in node_fields.items()}
-    dates = envelopes["dates"].get("result") or {}
-    amounts = envelopes["amounts"].get("result") or {}
+def step_envelopes(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Each step's envelope, in pipeline order (step number)."""
+    steps = state.get("steps") or {}
+    return dict(sorted(steps.items(), key=lambda item: item[1].get("step", 0)))
+
+
+def build_payload(state: dict[str, Any]) -> HandoffPayload:
+    """One payload from all step results: every result field that InvoiceValues
+    defines is taken over by name; warnings from all steps are collected."""
+    envelopes = step_envelopes(state)
+    results = [e.get("result") or {} for e in envelopes.values()]
+    fields = InvoiceValues.model_fields
+    values = {k: v for r in results for k, v in r.items() if k in fields}
+    warnings = [w for r in results for w in (r.get("warnings") or [])]
 
     statuses = [e.get("status") for e in envelopes.values()]
-    if all(s == "ok" for s in statuses):
+    if statuses and all(s == "ok" for s in statuses):
         status = "ok"
-    elif envelopes["parse"].get("status") != "ok":
+    elif not statuses or statuses[0] != "ok":  # the first step (the PDF) failed
         status = "failed"
     else:
         status = "partial"
@@ -59,37 +75,21 @@ def build_payload(state: dict[str, Any], node_fields: dict[str, str]) -> Handoff
         company=state["company"],
         pdf_path=state["pdf_path"],
         status=status,
-        invoice_date=dates.get("invoice_date"),
-        due_date=dates.get("due_date"),
-        currency=amounts.get("currency"),
-        net=amounts.get("net"),
-        vat=amounts.get("vat"),
-        total=amounts.get("total"),
-        warnings=list(amounts.get("warnings") or []),
+        values=InvoiceValues(**values),
+        warnings=warnings,
         nodes={
-            node: NodeStatus(
-                status=e.get("status", "skipped"),
-                key=e.get("key"),
-                cache=e.get("cache"),
-                error=e.get("error"),
-            )
-            for node, e in envelopes.items()
+            name: NodeStatus(status=e.get("status", "skipped"), key=e.get("key"),
+                             cache=e.get("cache"), error=e.get("error"))
+            for name, e in envelopes.items()
         },
     )
 
 
-def make_handoff(node_fields: dict[str, str]) -> Callable[[dict[str, Any], RunnableConfig], dict[str, Any]]:
-    """Build the handoff node for the given node name -> state field mapping."""
-
-    def handoff(state: dict[str, Any], config: RunnableConfig) -> dict[str, Any]:
-        return _handoff(state, config, node_fields)
-
-    return handoff
-
-
-def _handoff(state: dict[str, Any], config: RunnableConfig, node_fields: dict[str, str]) -> dict[str, Any]:
+def handoff(state: dict[str, Any], config: RunnableConfig) -> dict[str, Any]:
+    """Graph node: one validated payload per invoice, written to handoff.json,
+    passed to the downstream agent, and summarised in ``results``."""
     rt = get_runtime(config)
-    payload = HandoffPayload.model_validate(build_payload(state, node_fields).model_dump())
+    payload = HandoffPayload.model_validate(build_payload(state).model_dump())
     data = payload.model_dump(mode="json")
     if rt.persist:
         atomic_write_json(invoice_dir(state) / "handoff.json", data)
@@ -101,41 +101,36 @@ def _handoff(state: dict[str, Any], config: RunnableConfig, node_fields: dict[st
         except Exception as exc:  # noqa: BLE001 - keep the failure local to this PDF
             downstream_error = f"{type(exc).__name__}: {exc}"
 
-    envelopes = [state.get(f) or {} for f in node_fields.values()]
-    steps = node_report(node_fields, envelopes)
+    envelopes = step_envelopes(state)
+    steps = node_report(envelopes)
     if rt.persist:
         atomic_write_json(invoice_dir(state) / "nodes.json", steps)
     entry = {
-        **{k: data[k] for k in ("invoice_date", "due_date", "currency", "net", "vat", "total", "warnings")},
-        "cache": {node: e.get("cache") for node, e in zip(node_fields, envelopes)},
+        "values": data["values"],
+        "warnings": data["warnings"],
+        "cache": {name: e.get("cache") for name, e in envelopes.items()},
         "used_params": {
-            node: e.get("used_params") if e.get("status") == "ok" else None
-            for node, e in zip(node_fields, envelopes)
+            name: e.get("used_params") if e.get("status") == "ok" else None
+            for name, e in envelopes.items()
         },
         "company": state["company"],
         "pdf_path": state["pdf_path"],
         "status": payload.status if downstream_error is None else "failed",
-        "hits": sum(1 for e in envelopes if e.get("cache") == "hit"),
-        "misses": sum(1 for e in envelopes if e.get("cache") == "miss"),
-        "input_tokens": sum(e.get("input_tokens", 0) for e in envelopes),
-        "output_tokens": sum(e.get("output_tokens", 0) for e in envelopes),
-        "errors": [
-            f"{node}: {e['error']}"
-            for node, e in zip(node_fields, envelopes)
-            if e.get("status") == "error"
-        ]
+        "hits": sum(1 for e in envelopes.values() if e.get("cache") == "hit"),
+        "misses": sum(1 for e in envelopes.values() if e.get("cache") == "miss"),
+        "input_tokens": sum(e.get("input_tokens", 0) for e in envelopes.values()),
+        "output_tokens": sum(e.get("output_tokens", 0) for e in envelopes.values()),
+        "errors": [f"{name}: {e['error']}" for name, e in envelopes.items() if e.get("status") == "error"]
         + ([f"downstream: {downstream_error}"] if downstream_error else []),
     }
+    entry["invoice"] = data
     if not rt.persist:  # nothing on disk: the caller gets everything in the result
-        entry["invoice"], entry["steps"] = data, steps
+        entry["steps"] = steps
     return {"results": [entry]}
 
 
-def node_report(node_fields: dict[str, str], envelopes: list[dict[str, Any]]) -> dict[str, Any]:
-    """Per node: status, cache hit/miss, key, timing, tokens, params read, error."""
+def node_report(envelopes: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Per step: status, cache hit/miss, key, timing, tokens, params read, error."""
     keep = ("status", "cache", "key", "seconds", "input_tokens", "output_tokens",
             "used_params", "error", "cache_path")
-    return {
-        node: {k: e[k] for k in keep if e.get(k) is not None}
-        for node, e in zip(node_fields, envelopes)
-    }
+    return {name: {k: e[k] for k in keep if e.get(k) is not None} for name, e in envelopes.items()}

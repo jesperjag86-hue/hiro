@@ -7,7 +7,8 @@ import pytest
 import hyperparams
 from main import build_graph, invoice_graph
 from pipeline.app import AppSettings, cli
-from pipeline.graph import NodeSpec, check_config, invoice_nodes
+from pipeline.cached import step
+from pipeline.graph import compile_graph, connect_steps
 from tests.conftest import get_config, run_pipeline
 from hyperparams import PipelineConfig
 from pipeline.params_tracking import TrackedParams
@@ -58,35 +59,86 @@ def test_llm_step_without_model_fails_per_pdf(workdir, mock_gemini):
     assert "needs model" in rec["results"][0]["errors"][0]
 
 
-def test_code_version_bump_invalidates_only_that_node(tmp_path, sample_data, mock_gemini):
+def test_cache_key_is_hyperparameters_and_input_only(tmp_path, sample_data, mock_gemini):
+    """Changing a step's code (not its settings) reuses the cache: delete
+    .cache/<step>/ to re-run it (see the README)."""
     from langgraph.graph import END, START, StateGraph
 
     from pipeline.cache import Cache
-    from pipeline.graph import InvoiceOutput, InvoiceState, add_invoice_nodes
+    from pipeline.graph import InvoiceOutput, InvoiceState
+    from pipeline.handoff import handoff
     from pipeline.llm import RateLimiter
+    from pipeline.nodes.amounts import extract_amounts
+    from pipeline.nodes.dates import extract_dates
+    from pipeline.nodes.parse import parse_pdf
     from pipeline.runtime import Runtime
 
-    def run_with(nodes):
+    cfg = get_config()
+
+    def run_with(dates_fn):
         g = StateGraph(InvoiceState, output_schema=InvoiceOutput)
-        add_invoice_nodes(g, get_config(), nodes)
+        g.add_node(step("parse", parse_pdf, cfg.parse))
+        g.add_node(step("dates", dates_fn, cfg.dates))
+        g.add_node(step("amounts", extract_amounts, cfg.amounts))
+        g.add_node("handoff", handoff)
         g.add_edge(START, "parse")
-        g.add_edge("parse", "extract_dates")
-        g.add_edge("parse", "extract_amounts")
-        g.add_edge(["extract_dates", "extract_amounts"], "handoff")
+        g.add_edge("parse", "dates")
+        g.add_edge("parse", "amounts")
+        g.add_edge(["dates", "amounts"], "handoff")
         g.add_edge("handoff", END)
         rt = Runtime(cache=Cache(tmp_path / ".cache"), limiter=RateLimiter(0))
         pdf = sample_data / "acme_ab" / "invoice_2026_001.pdf"
-        out = g.compile().invoke(
+        out = compile_graph(g, cfg).invoke(
             {"pdf_path": str(pdf), "company": "acme_ab", "run_dir": str(tmp_path / ".run")},
             config={"configurable": {"runtime": rt}},
         )
-        return {e: n for e, n in out["results"][0].items() if e in ("hits", "misses")}
+        return out["results"][0]["cache"]
 
-    nodes = invoice_nodes()
-    assert run_with(nodes) == {"hits": 0, "misses": 3}
-    assert run_with(nodes) == {"hits": 3, "misses": 0}
-    bumped = tuple(replace(n, version="99") if n.name == "dates" else n for n in nodes)
-    assert run_with(bumped) == {"hits": 2, "misses": 1}
+    def changed_extract_dates(parsed, params, rt):  # "new code", same settings
+        return extract_dates(parsed, params, rt)
+
+    assert run_with(extract_dates) == {"parse": "miss", "dates": "miss", "amounts": "miss"}
+    assert run_with(changed_extract_dates)["dates"] == "hit"
+    import shutil
+    shutil.rmtree(tmp_path / ".cache" / "dates")  # what the README says to do after a code change
+    assert run_with(changed_extract_dates) == {"parse": "hit", "dates": "miss", "amounts": "hit"}
+
+
+def test_steps_take_their_input_and_number_from_the_graph():
+    from langgraph.graph import START, StateGraph
+
+    from pipeline.graph import InvoiceState
+    from pipeline.handoff import handoff
+
+    cfg = get_config()
+    g = StateGraph(InvoiceState)
+    parse, dates, amounts = (step(n, lambda *a: None, getattr(cfg, n)) for n in ("parse", "dates", "amounts"))
+    for s in (parse, dates, amounts):
+        g.add_node(s)
+    g.add_node("handoff", handoff)
+    g.add_edge(START, "parse")
+    g.add_edge("parse", "dates")
+    g.add_edge("parse", "amounts")
+    g.add_edge(["dates", "amounts"], "handoff")
+    connect_steps(g, cfg)
+    assert [(s.name, s.upstream, s.number) for s in (parse, dates, amounts)] == [
+        ("parse", None, 1), ("dates", "parse", 2), ("amounts", "parse", 3)]
+
+
+def test_step_with_two_input_steps_is_rejected():
+    from langgraph.graph import START, StateGraph
+
+    from pipeline.graph import InvoiceState
+
+    cfg = get_config()
+    g = StateGraph(InvoiceState)
+    for n in ("parse", "dates", "amounts"):
+        g.add_node(step(n, lambda *a: None, getattr(cfg, n)))
+    g.add_edge(START, "parse")
+    g.add_edge(START, "dates")
+    g.add_edge(["parse", "dates"], "amounts")
+    with pytest.raises(ValueError, match="'amounts' has more than one input step"):
+        connect_steps(g, cfg)
 
 
 def test_node_that_never_ran_is_not_flagged(tmp_path):
@@ -127,14 +179,26 @@ def test_params_section_without_node_fails():
 
     base = get_config("llm")
     cfg = WithExtra(parse=base.parse, dates=base.dates, amounts=base.amounts, run=base.run)
-    with pytest.raises(ValueError, match="'vat' has no node"):
+    with pytest.raises(ValueError, match="'vat' has no step"):
         invoice_graph(cfg)
 
 
-def test_node_without_params_fails():
-    nodes = invoice_nodes() + (NodeSpec("supplier", lambda *a: None, "supplier", "parsed", "extract_supplier", version="1"),)
-    with pytest.raises(ValueError, match="'supplier' has no params"):
-        check_config(get_config("llm"), nodes)
+def test_step_without_hyperparameters_fails():
+    from langgraph.graph import START, StateGraph
+
+    from pipeline.graph import InvoiceState
+
+    cfg = get_config()
+    g = StateGraph(InvoiceState)
+    for n in ("parse", "dates", "amounts"):
+        g.add_node(step(n, lambda *a: None, getattr(cfg, n)))
+    g.add_node(step("supplier", lambda *a: None, cfg.dates))
+    g.add_edge(START, "parse")
+    g.add_edge("parse", "dates")
+    g.add_edge("parse", "amounts")
+    g.add_edge("parse", "supplier")
+    with pytest.raises(ValueError, match="step 'supplier' has no hyperparameter section"):
+        compile_graph(g, cfg)
 
 
 def test_strict_cli_exits_2_on_unused(workdir, mock_gemini, capsys):
@@ -148,3 +212,34 @@ def test_strict_cli_exits_2_on_unused(workdir, mock_gemini, capsys):
     assert cli(build_graph, stray, [], app) == 0
     assert "WARN unused params: parse.result_type" in capsys.readouterr().err
     assert cli(build_graph, stray, ["--strict"], app) == app.exit_unused_params
+
+
+def test_later_steps_rerun_only_if_the_upstream_result_changed(tmp_path, sample_data, mock_gemini):
+    from pipeline.cache import Cache
+    from pipeline.llm import RateLimiter
+    from pipeline.runtime import Runtime
+
+    pdf = sample_data / "acme_ab" / "invoice_2026_001.pdf"
+
+    def run():
+        rt = Runtime(cache=Cache(tmp_path / ".cache"), limiter=RateLimiter(0))
+        out = invoice_graph(get_config()).invoke(
+            {"pdf_path": str(pdf), "company": "acme_ab", "run_dir": str(tmp_path / ".run")},
+            config={"configurable": {"runtime": rt}},
+        )
+        return out["results"][0]["cache"]
+
+    import json
+    import shutil
+    run()
+    shutil.rmtree(tmp_path / ".cache" / "parse")  # parse again: same text
+    assert run() == {"parse": "miss", "dates": "hit", "amounts": "hit"}
+
+    # Simulate changed parse code: a different cached parse result for this PDF.
+    entry = next((tmp_path / ".cache" / "parse").glob("*/result.json"))
+    record = json.loads(entry.read_text())
+    record["result"]["text"] += "\nnew line"
+    entry.write_text(json.dumps(record))
+    mock_gemini.answers = [(t + "\nnew line", a) if t in record["result"]["text"] else (t, a)
+                           for t, a in mock_gemini.answers]
+    assert run() == {"parse": "hit", "dates": "miss", "amounts": "miss"}

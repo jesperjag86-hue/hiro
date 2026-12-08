@@ -49,6 +49,15 @@ def test_invoices_without_answer_file_are_not_scored(workdir, mock_gemini):
     assert score["per_key"]["total"]["total"] == 2
 
 
+def test_keys_come_from_the_answer_file():
+    s = EvalSettings()
+    result = {"invoice_date": "2026-11-03", "total": 15625.0, "currency": "SEK"}
+    out = compare({"invoice_date": "2026-11-03", "total": 15625.0, "po_number": "4471"}, result, s)
+    assert list(out["keys"]) == ["invoice_date", "total", "po_number"]
+    assert out["keys"]["po_number"] == {"expected": "4471", "got": None, "correct": False}  # missing in result
+    assert (out["correct"], out["total"], out["not_checked"]) == (2, 3, ["currency"])
+
+
 def test_compare_rules():
     s = EvalSettings()
     got = {"invoice_date": "2026-11-21", "due_date": None, "currency": "dkk", "net": 1543.2, "vat": 308.649, "total": 1}

@@ -42,8 +42,8 @@ def run_pipeline(cfg: PipelineConfig, **kwargs) -> dict:
 
 
 def extracted(handoff: dict) -> dict:
-    """The extracted invoice fields of a handoff payload."""
-    return {k: handoff[k] for k in ("invoice_date", "due_date", "currency", "net", "vat", "total")}
+    """The extracted values of a handoff payload."""
+    return handoff["values"]
 
 
 def run_one(pdf: Path, cfg: PipelineConfig, tmp_path: Path) -> dict:

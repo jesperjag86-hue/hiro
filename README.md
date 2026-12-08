@@ -26,21 +26,42 @@ uv run python -m dummy_data --json-only   # only the answer files, existing PDFs
 
 Everything that creates dummy data lives in `dummy_data/` (`basic.py`, `realistic.py`, `answers.py`); it is not part of the pipeline and not in the Docker image.
 
-Next to each `<name>.pdf` the scripts write `<name>.json`: the correct answer for that invoice (`invoice_date`, `due_date`, `currency`, `net`, `vat`, `total`), to compare with what the pipeline extracted (`3_amounts.json`, `2_dates.json` or `handoff.json` in the run folder). The pipeline only reads `*.pdf`, so the answer files are never used as input. `--json-only` writes just the answer files and leaves existing PDFs alone (a regenerated PDF has new bytes, so its cached results would not be reused).
+Next to each `<name>.pdf` the scripts write `<name>.json`: the correct answer for that invoice (`invoice_date`, `due_date`, `currency`, `net`, `vat`, `total`), to compare with what the pipeline extracted (`values` in `handoff.json` in the run folder). The names match the fields of `InvoiceValues` in `pipeline/handoff.py`. The pipeline only reads `*.pdf`, so the answer files are never used as input. `--json-only` writes just the answer files and leaves existing PDFs alone (a regenerated PDF has new bytes, so its cached results would not be reused).
 
 The tests generate their own copies, so they do not need `.data/`; they check the pipeline's output against these answer files.
 
 ## Accuracy (development runs)
 
-`uv run python main.py` adds two evaluation nodes to the graph (`pipeline/evaluate.py`): `evaluate` after `handoff` in every invoice branch compares the result with `<name>.json` next to the PDF and writes `eval.json` into the invoice's run folder; `score` after all branches computes accuracy per key. Dates and currency must match exactly (currency ignoring case), amounts within 0.01; a missing value counts as wrong. Invoices without an answer file are not scored.
+`uv run python main.py` adds two evaluation nodes to the graph (`pipeline/evaluate.py`): `evaluate` after `handoff` in every invoice branch compares the result with `<name>.json` next to the PDF and writes `eval.json` into the invoice's run folder; `score` after all branches computes accuracy per key. The keys compared are the keys in the answer file, each against the same key in the result's `values` (in `handoff.json`); no list of keys lives in the code, so adding a key to the answer files adds it to the score. Values are compared by type: numbers within 0.01, text ignoring surrounding spaces and upper/lower case; a key missing from the result counts as wrong, and result keys the answer file does not have are listed as `not_checked` in `eval.json`. Invoices without an answer file are not scored.
 
 The result is printed (`Accuracy: all keys right: 8/9 invoices | invoice_date 9/9 | net 8/9 | ...`), stored in `run.json` (`score`, `evaluations`) next to the hyperparameters and their hashes, and shown in `summary.md` (a `correct` column per PDF, e.g. `5/6 (wrong: net)`, and a per-key table). The Docker server builds the graph without these nodes (`build_graph(cfg)`; the CLI uses `build_graph(cfg, evaluate=True)`).
+
+## Front end (web page)
+
+A React + Vite app in `frontend/`: drop one or more invoice PDFs, and each gets a card with its status (ok / partial / failed), the extracted values, any problems, and the pipeline's steps (status, cache, time, tokens). Files are sent one after another; nothing is stored.
+
+```bash
+docker compose up --build -d        # page on http://localhost:8080 (PORT=... to change)
+docker compose down                 # stop
+```
+
+Compose runs two containers, both with a read-only filesystem: `web` (nginx serving the built app on port 8080 and forwarding `/api/*` to the API, so the browser needs no CORS) and `api` (the pipeline, only reachable from `web`). The API's response is documented at http://localhost:8080/api/openapi.json (`InvoiceResponse`).
+
+Development with hot reload:
+
+```bash
+make dev-api                                       # API on http://localhost:8010
+make dev-web                                       # page on http://localhost:5180, /api -> :8010
+npm run test                                       # Vitest + Testing Library (API calls mocked)
+```
+
+The page shows whatever keys the API returns in `values` and `steps`, so a new field in `InvoiceValues` appears without front-end changes. There is no login: for a cloud deployment, put the cloud's sign-in in front of the `web` container (e.g. Azure Container Apps authentication with Microsoft Entra ID).
 
 ## Run as a service (Docker)
 
 ```bash
-docker compose up --build -d          # API on http://localhost:8080 (PORT=... to change), keys from .env
-curl --data-binary @invoice.pdf -H "Content-Type: application/pdf" http://localhost:8080/invoices
+docker compose up --build -d          # web page + API on http://localhost:8080, keys from .env
+curl --data-binary @invoice.pdf -H "Content-Type: application/pdf" http://localhost:8080/api/invoices
 
 # or without compose (--read-only is required, see below)
 docker build -t invoice-pipeline .
@@ -69,7 +90,7 @@ Put keys in `.env` in the project root (gitignored; `.env.example` is the templa
 
 **Gemini free tier.** A key from a Google project without billing is on the free tier: no cost, but rate-limited per project (your limits: https://aistudio.google.com/rate-limit). `RunSettings.llm_requests_per_minute` sets a limit per model (Gemma 10, because its 16K tokens/minute binds before its 30 requests/minute; Flash Lite 15), the server shares these limits across all requests, and the SDK retries `429` responses with growing waits (`llm_retries`). Daily limits still apply: once reached, steps fail until the quota resets (midnight Pacific). Per Google's terms, free-tier prompts and responses may be used to improve Google's products and read by human reviewers, and Google asks not to send confidential or personal data; services offered to users in the EEA, Switzerland or the UK must use the paid tier. Use the free tier for the synthetic samples; use a paid key for real invoices.
 
-Which LLM a step uses is set per step in `hyperparams.py`: `method="llm"`, `provider="gemini"` or `"anthropic"`, and `model`. Both providers get the same system prompt and prompt and must return the same JSON shape (validated with the same Pydantic models), so results are interchangeable. The provider is part of the cache key. Not needed after `ant auth login`.
+Which LLM a step uses is set per step in `hyperparams.py`: `provider="gemini"` or `"anthropic"`, and `model`. Both providers get the same system prompt and prompt and must return the same JSON shape (validated with the same Pydantic models), so results are interchangeable. The provider is part of the cache key. Not needed after `ant auth login`.
 
 ## Layout
 
@@ -90,19 +111,32 @@ Which LLM a step uses is set per step in `hyperparams.py`: `method="llm"`, `prov
                                             input and settings is loaded from here instead of re-run
 ```
 
-## Cache key
+## When does a step run again? (cache)
 
-`sha256(canonical_json({class name + fields, inputs, prompt text}))[:16]`, where inputs are the PDF's SHA-256 for the parser and the upstream key for the extractors. Changing the parser invalidates everything; changing only the amount extractor reuses parse and dates.
+Each step's result is cached in `.cache/<step>/<key>/result.json`. The key is made of exactly two things:
 
-## Extraction methods
+1. **The step's hyperparameters**: its class in `hyperparams.py` (`ParseParams`, `DateParams`, `AmountParams`), prompts and model included.
+2. **Its input**: the PDF's content for `parse` (so a renamed PDF is still a hit), and the `parse` result (the parsed text) for `dates` and `amounts`.
 
-`dates.method` / `amounts.method` is `rules` (regex, offline) or `llm` (Claude via `messages.parse` with a Pydantic schema).
+So a step runs again when one of its settings changes or when its input changes. Changing only `AmountParams` re-runs only `amounts`; changing a `ParseParams` setting re-runs `parse`, and `dates`/`amounts` run again only if the parsed text actually came out different. Otherwise its result is loaded from the cache, so no LlamaParse credits or LLM calls are spent.
+
+**The step's code is not part of the key.** After you change a step's code (in `pipeline/nodes/` or anything it uses) without changing a setting, the old cached results are still used. Delete that step's cache folder to make it run again:
+
+```bash
+rm -rf .cache/dates        # re-run only the dates step
+rm -rf .cache/parse        # re-run parsing (LlamaParse credits!); dates/amounts re-run only if the text changed
+rm -rf .cache              # re-run everything
+```
+
+## Steps
+
+Steps are declared only in `main.py`, with `step(name, function, cfg.<name>)`; there is no other list of them. The name must match a hyperparameter section in `PipelineConfig` (checked when the graph is built). A step's input is the output of the step before it in the graph (`START` = the PDF), and its number in the run folder (`1_parse.md`, `2_dates.json`, …) is the order in which `main.py` adds it.
 
 ## Hyperparameters
 
-All of them live in `hyperparams.py` in the root folder: one frozen class per node (`ParseParams`, `DateParams`, `AmountParams`) with its values as defaults, plus `RunSettings`, grouped in `PipelineConfig`. There is one configuration: `PipelineConfig()`, i.e. the class defaults; change a value by editing its default. A step can use regex extraction instead of the LLM with `method="rules"` (then set `provider`, `model` and the prompts to `None`, or they are reported as unused). Each params section is tied to a node in `pipeline/graph.py` (`invoice_nodes()`); a section without a node, or a node without a section, fails when the graph is built.
+All of them live in `hyperparams.py` in the root folder: one frozen class per step (`ParseParams`, `DateParams`, `AmountParams`) with its values as defaults, plus `RunSettings`, grouped in `PipelineConfig`. There is one configuration: `PipelineConfig()`, i.e. the class defaults; change a value by editing its default. Each section belongs to the step of the same name in `main.py`; a section without a step, or a step without a section, fails when the graph is built.
 
-Node functions receive their params through a proxy that records which fields they read. After a run, fields no node read are printed as `WARN unused params: ...` and stored in `run.json` under `params_check` (with `--strict` the run exits 2). For example, setting `model` on a `rules` config gets flagged, since it has no effect there. Each node's code version lives on its `NodeSpec` in `pipeline/graph.py` and is part of the cache key; bump it when the node's code changes.
+Node functions receive their params through a proxy that records which fields they read. After a run, fields no node read are printed as `WARN unused params: ...` and stored in `run.json` under `params_check` (with `--strict` the run exits 2). For example, setting a LlamaParse-only option (`result_type`) while parsing with `engine="pymupdf"` gets flagged, since it has no effect there.
 
 ## Not done yet (open questions in the plan)
 

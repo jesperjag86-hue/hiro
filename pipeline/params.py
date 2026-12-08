@@ -1,9 +1,8 @@
 """Helpers around the hyperparameter classes in hyperparams.py.
 
-- A config's fields (except ``run``) are its node sections; each must match a
-  node in ``pipeline.graph.invoice_nodes()`` (checked when the graph is built).
-- Every field takes part in the node's cache key, together with the node's
-  code version (``NodeSpec.version``).
+- A config's fields (except ``run``) are its step sections; each must match a
+  step of the same name in the graph (checked by ``pipeline.graph.compile_graph``).
+- Every field takes part in the step's cache key, together with the step's input.
 - After a run, any field that is set (not None) but was never read by its node
   is reported as unused; ``--strict`` makes that an error.
 """

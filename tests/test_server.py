@@ -42,7 +42,7 @@ def test_upload_returns_result_and_stores_nothing(client, repo_root, sample_data
     assert r.status_code == 200
     body = r.json()
     assert body["status"] == "ok" and body["problems"] == []
-    inv = body["invoice"]
+    inv = body["invoice"]["values"]
     assert (inv["invoice_date"], inv["due_date"], inv["currency"]) == ("2026-11-03", "2026-12-03", "SEK")
     assert (inv["net"], inv["vat"], inv["total"]) == (55460.0, 13865.0, 69325.0)
     assert {s["status"] for s in body["steps"].values()} == {"ok"}
@@ -99,7 +99,7 @@ def test_llamaparse_gets_the_bytes(tmp_path, monkeypatch, sample_data, mock_gemi
     fake = FakeLlamaParse()
     api = create_app(build_graph, unlimited(hyperparams.PipelineConfig()), AppSettings(), llamaparse=fake)
     body = upload(TestClient(api), sample_data / "acme_ab" / "invoice_2026_001.pdf").json()
-    assert body["status"] == "ok" and body["invoice"]["total"] == 15625.0
+    assert body["status"] == "ok" and body["invoice"]["values"]["total"] == 15625.0
     assert isinstance(fake.calls[0], bytes) and fake.extra_info == {"file_name": "invoice.pdf"}
     assert os.listdir(tmp_path) == []
 
@@ -134,6 +134,19 @@ def test_request_reads_and_writes_no_files(sample_data, mock_gemini):
     finally:
         watch["on"] = False
     assert watch["events"] == []
+
+
+def test_response_is_documented_and_file_name_decoded(client, sample_data):
+    c, _ = client
+    schema = c.get("/openapi.json").json()
+    response = schema["paths"]["/invoices"]["post"]["responses"]["200"]["content"]["application/json"]["schema"]
+    assert response == {"$ref": "#/components/schemas/InvoiceResponse"}
+    assert {"status", "invoice", "steps", "problems"} <= set(schema["components"]["schemas"]["InvoiceResponse"]["properties"])
+
+    from urllib.parse import quote
+    pdf = (sample_data / "acme_ab" / "invoice_2026_001.pdf").read_bytes()
+    r = c.post("/invoices", content=pdf, headers={"content-type": "application/pdf", "x-filename": quote("faktura æø.pdf")})
+    assert r.json()["invoice"]["pdf_path"] == "faktura æø.pdf"
 
 
 def test_serve_mode_does_not_read_dotenv(tmp_path, monkeypatch):

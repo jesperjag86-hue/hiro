@@ -1,8 +1,33 @@
+# Invoice pipeline: web page + API, both with a read-only filesystem.
+#   make up      -> http://localhost:8080  (PORT=... to change)
+#   make down
+name: invoice-pipeline
+
 services:
-  invoice-pipeline:
+  api:
     build: .
-    ports:
-      - "${PORT:-8080}:8000"   # http://localhost:8080 (8000 is used by another project here)
-    env_file: .env          # LLAMA_CLOUD_API_KEY, LLAMA_CLOUD_BASE_URL, ANTHROPIC_API_KEY
+    image: invoice-pipeline-api
+    env_file: .env          # LLAMA_CLOUD_API_KEY, LLAMA_CLOUD_BASE_URL, GEMINI_API_KEY
     read_only: true         # requests read and write no files; nothing can be stored
+    expose:
+      - "8000"              # reachable by the web container only
+    # healthcheck: defined in the Dockerfile (GET /health)
+    restart: unless-stopped
+
+  web:
+    build: ./frontend
+    image: invoice-pipeline-web
+    ports:
+      - "${PORT:-8080}:8080"   # 8000 is used by another project on this machine
+    depends_on:
+      api:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp                # nginx scratch space (pid, temp files), in memory
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     restart: unless-stopped

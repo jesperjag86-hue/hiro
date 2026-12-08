@@ -14,7 +14,6 @@ from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, Callable
 
-from .graph import invoice_nodes
 from .runner import run_pipeline, score_line
 
 if TYPE_CHECKING:
@@ -33,7 +32,7 @@ class AppSettings:
     cache_dir: str = ".cache"
     max_upload_mb: float = 25
     host: str = "127.0.0.1"
-    port: int = 8000
+    port: int = 8010  # --serve locally (8000 is taken here); the Docker image passes --port 8000
     exit_failed_pdfs: int = 1
     exit_unused_params: int = 2
 
@@ -47,7 +46,7 @@ def run(build_graph: GraphBuilder, cfg: PipelineConfig, evaluate: bool = False, 
     """Build the graph for cfg and run it. ``evaluate`` adds the development-only
     evaluation nodes (answer files). kwargs go to run_pipeline."""
     graph = build_graph(cfg, evaluate=True) if evaluate else build_graph(cfg)
-    return run_pipeline(graph, cfg, invoice_nodes(), **kwargs)
+    return run_pipeline(graph, cfg, **kwargs)
 
 
 def load_env(path: str | Path) -> list[str]:

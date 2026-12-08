@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from .cache import Cache, NoCache, atomic_write_json
-from .graph import NodeSpec
 from .graph_image import GraphImageStyle, render_graph_png
 from .hashing import canonical_json, params_hash, sha256_text
 from .params import node_params, trackable_fields
@@ -93,7 +92,6 @@ def params_check(cfg: PipelineConfig, results: list[dict[str, Any]]) -> dict[str
 def export_graph(
     graph,
     cfg: PipelineConfig,
-    nodes: tuple[NodeSpec, ...],
     run_dir: Path,
     style: GraphImageStyle,
 ) -> dict[str, Any]:
@@ -106,11 +104,11 @@ def export_graph(
     equal for two runs exactly when their graphs have the same nodes and edges.
     """
     drawable = graph.get_graph(xray=True)
-    params_by_graph_node = {spec.graph_node: getattr(cfg, spec.name) for spec in nodes}
+    params_by_step = node_params(cfg)  # steps are named after their hyperparameter section
     graph_nodes = []
     for node_id, node in sorted(drawable.nodes.items()):
         entry: dict[str, Any] = {"id": node_id, "name": node.name}
-        params = params_by_graph_node.get(node.name)
+        params = params_by_step.get(node.name)
         if params is not None:
             entry["params"] = {"class": type(params).__name__, "hash": params_hash(params)}
         graph_nodes.append(entry)
@@ -146,12 +144,18 @@ def correct_cell(evaluation: dict[str, Any] | None) -> str:
     return f"{cell} (wrong: {', '.join(wrong)})" if wrong else cell
 
 
+def value_keys(results: list[dict[str, Any]]) -> list[str]:
+    """The extracted value names, as they appear in the results."""
+    return list(dict.fromkeys(k for r in results for k in (r.get("values") or {})))
+
+
 def summary_rows(
     results: list[dict[str, Any]], data_dir: Path, evaluations: dict[str, dict] | None = None
 ) -> list[dict[str, Any]]:
     """One row per PDF: where it is, what was extracted, how it went, and (in
     development runs) how many keys match its answer file."""
     evaluations = evaluations or {}
+    keys = value_keys(results)
     rows = []
     for r in results:
         pdf = Path(r["pdf_path"])
@@ -159,15 +163,11 @@ def summary_rows(
             pdf = pdf.relative_to(data_dir)
         except ValueError:
             pass
+        values = r.get("values") or {}
         rows.append({
             "pdf": str(pdf),
             "status": r["status"],
-            "invoice_date": r.get("invoice_date"),
-            "due_date": r.get("due_date"),
-            "currency": r.get("currency"),
-            "net": r.get("net"),
-            "vat": r.get("vat"),
-            "total": r.get("total"),
+            **{k: values.get(k) for k in keys},
             "cache": ", ".join(f"{n} {c}" for n, c in r.get("cache", {}).items() if c),
             "correct": correct_cell(evaluations.get(r["pdf_path"])),
             "problems": "; ".join(r["errors"] + r.get("warnings", [])),
@@ -186,8 +186,7 @@ def write_summary(
     import csv
 
     rows = summary_rows(results, data_dir, evaluations)
-    columns = ["pdf", "status", "invoice_date", "due_date", "currency", "net", "vat", "total", "cache",
-               *(["correct"] if score else []), "problems"]
+    columns = ["pdf", "status", *value_keys(results), "cache", *(["correct"] if score else []), "problems"]
     with open(run_dir / "summary.csv", "w", newline="", encoding="utf-8") as fh:
         writer = csv.DictWriter(fh, fieldnames=columns, extrasaction="ignore")
         writer.writeheader()
@@ -224,7 +223,6 @@ def score_line(score: dict[str, Any]) -> str:
 def run_pipeline(
     graph,
     cfg: PipelineConfig,
-    nodes: tuple[NodeSpec, ...],
     *,
     image_style: GraphImageStyle | None = None,
     data_dir: str | Path = ".data",
@@ -235,7 +233,6 @@ def run_pipeline(
     max_concurrency: int | None = None,
 ) -> dict[str, Any]:
     """Invoke a compiled run graph (see main.build_graph) for ``cfg``.
-    ``nodes`` are the node specs the graph was built from.
 
     Returns the run record (also written to <run_dir>/run.json)."""
     run_dir = new_run_dir(Path(run_root))
@@ -253,7 +250,7 @@ def run_pipeline(
             for name, p in node_params(cfg).items()
         },
     }
-    record["graph"] = export_graph(graph, cfg, nodes, run_dir, image_style or GraphImageStyle())
+    record["graph"] = export_graph(graph, cfg, run_dir, image_style or GraphImageStyle())
     atomic_write_json(run_dir / "run.json", record)
 
     rt = Runtime(

@@ -15,3 +15,7 @@ __pycache__/
 
 # Secrets
 .env
+
+# Front end
+frontend/node_modules/
+frontend/dist/

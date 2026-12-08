@@ -13,3 +13,4 @@ dummy_data/
 .pytest_cache/
 *.md
 .DS_Store
+frontend/
