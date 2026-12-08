@@ -3,6 +3,7 @@ import { ApiError, defaultApiOptions, type ApiOptions } from "../api";
 import { formatWhen } from "../format";
 import { cardUrl, getInfo, listRuns, runPath, type Run } from "../runs";
 import { BrandBar } from "./BrandBar";
+import { SmallLamp } from "./Lines";
 import { RunStatusBadge } from "./RunPage";
 
 /** The latest runs (/runs): every invoice HIRO got from Horizon's mailbox. */
@@ -48,6 +49,7 @@ export function RunsPage({ api: apiProp, brand = "Howden" }: { api?: ApiOptions;
                 <th>Card</th>
                 <th>File</th>
                 <th>Status</th>
+                <th>Adds up</th>
                 <th>Received</th>
                 <th>Mail</th>
               </tr>
@@ -71,6 +73,9 @@ export function RunsPage({ api: apiProp, brand = "Howden" }: { api?: ApiOptions;
                   </td>
                   <td>
                     <RunStatusBadge run={run} />
+                  </td>
+                  <td>
+                    <SmallLamp addsUp={run.result?.values?.adds_up} />
                   </td>
                   <td>{formatWhen(run.created_at)}</td>
                   <td className="muted">{run.source?.subject ?? "—"}</td>

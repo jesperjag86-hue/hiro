@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { InvoiceResponse, StepReport } from "../api";
 import { formatSeconds, formatValue, label } from "../format";
+import { type CheckedLine, Lamp, LINE_KEYS, LinesTable } from "./Lines";
 
 export type ItemState = "waiting" | "running" | "done" | "error";
 
@@ -72,11 +73,16 @@ export function StepsTable({ steps }: { steps: Record<string, StepReport> }) {
 /** What the pipeline extracted: every value (whatever its key), the problems, the steps.
  * Shared by the upload page and the run page (/runs/<id>). */
 export function InvoiceDetails({ result }: { result: InvoiceResponse }) {
+  const values = result.invoice.values;
+  const lines = Array.isArray(values.lines) ? (values.lines as unknown as CheckedLine[]) : [];
   return (
     <>
+      <Lamp addsUp={values.adds_up} difference={values.difference} />
       <table className="values">
         <tbody>
-          {Object.entries(result.invoice.values).map(([key, value]) => (
+          {Object.entries(values)
+            .filter(([key]) => !LINE_KEYS.includes(key))
+            .map(([key, value]) => (
             <tr key={key}>
               <th scope="row">{label(key)}</th>
               <td>{formatValue(value)}</td>
@@ -84,6 +90,8 @@ export function InvoiceDetails({ result }: { result: InvoiceResponse }) {
           ))}
         </tbody>
       </table>
+
+      <LinesTable lines={lines} total={values.lines_total} />
 
       {result.problems.length > 0 && (
         <ul className="problems" aria-label="Problems">

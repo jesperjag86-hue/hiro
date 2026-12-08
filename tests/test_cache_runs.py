@@ -19,14 +19,14 @@ def run(cfg, w):
 
 def test_second_run_is_all_hits_and_no_llm_calls(workdir, mock_gemini):
     first = run(llm_cfg(), workdir)
-    assert first["summary"]["cache_misses"] == 9
-    assert len(mock_gemini.calls) == 6 == first["summary"]["llm_calls"]
-    assert first["summary"]["input_tokens"] == 600
+    assert first["summary"]["cache_misses"] == 15  # 3 invoices x 5 steps
+    assert len(mock_gemini.calls) == 9 == first["summary"]["llm_calls"]  # dates, amounts, lines per invoice
+    assert first["summary"]["input_tokens"] == 900
 
     second = run(llm_cfg(), workdir)
     s = second["summary"]
     assert s["cache_hit_rate"] == 1.0 and s["cache_misses"] == 0
-    assert s["llm_calls"] == 0 and len(mock_gemini.calls) == 6
+    assert s["llm_calls"] == 0 and len(mock_gemini.calls) == 9
     assert s["input_tokens"] == 0
 
 
@@ -34,7 +34,7 @@ def test_changing_amount_params_reuses_parse_and_dates(workdir, mock_gemini):
     run(llm_cfg(), workdir)
     rec = run(llm_cfg(currency_default="EUR"), workdir)
     for r in rec["results"]:
-        assert (r["hits"], r["misses"]) == (2, 1)
+        assert (r["hits"], r["misses"]) == (4, 1)  # only amounts runs again
     assert rec["summary"]["llm_calls"] == 3
 
 
@@ -50,14 +50,14 @@ def test_run_folder_record(workdir, mock_gemini):
     rec = run(llm_cfg(), workdir)
     run_dir = workdir["runs"] / rec["run_dir"].split("/")[-1]
     on_disk = json.loads((run_dir / "run.json").read_text())
-    assert set(on_disk["hyperparameters"]) == {"parse", "dates", "amounts"}
+    assert set(on_disk["hyperparameters"]) == {"parse", "dates", "amounts", "lines", "check"}
     assert all(len(h["hash"]) == 16 for h in on_disk["hyperparameters"].values())
     assert on_disk["started_at"] and on_disk["finished_at"] and "git_commit" in on_disk
     assert on_disk["summary"]["pdfs"] == 3
 
     inv = run_dir / "acme_ab" / "invoice_2026_001"
     assert sorted(p.name for p in inv.iterdir()) == [
-        "1_parse.md", "2_dates.json", "3_amounts.json", "handoff.json", "nodes.json"]
+        "1_parse.md", "2_dates.json", "3_amounts.json", "4_lines.json", "5_check.json", "handoff.json", "nodes.json"]
     assert "Invoice date: 2026-11-03" in (inv / "1_parse.md").read_text()
     assert json.loads((inv / "2_dates.json").read_text()) == {"invoice_date": "2026-11-03", "due_date": "2026-12-03"}
     assert json.loads((inv / "3_amounts.json").read_text())["total"] == 15625.0
@@ -75,7 +75,7 @@ def test_run_summary_table(workdir, mock_gemini):
     assert [r["pdf"] for r in rows] == [
         "acme_ab/invoice_2026_001.pdf", "acme_ab/invoice_2026_002.pdf", "nordic_supply/invoice_8841.pdf"]
     assert rows[0]["total"] == "15625.0" and rows[0]["status"] == "ok"
-    assert rows[0]["cache"] == "parse hit, dates hit, amounts hit"
+    assert rows[0]["cache"] == "parse hit, dates hit, amounts hit, lines hit, check hit"
     md = (run_dir / "summary.md").read_text()
     assert "| acme_ab/invoice_2026_001.pdf | ok | 2026-11-03 |" in md
 

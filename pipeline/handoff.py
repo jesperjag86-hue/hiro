@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from langchain_core.runnables import RunnableConfig
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from .cache import atomic_write_json
 from .cached import invoice_dir
@@ -24,6 +24,10 @@ class NodeStatus(BaseModel):
     error: str | None = None
 
 
+def is_empty(value: Any) -> bool:
+    return value is None or value == []
+
+
 class InvoiceValues(BaseModel):
     """The values the pipeline extracts from an invoice. Filled from the step
     results by field name; answer files (<name>.json) use the same names."""
@@ -35,6 +39,17 @@ class InvoiceValues(BaseModel):
     net: float | None = None
     vat: float | None = None
     total: float | None = None
+    # From the lines and check steps (insurance premium invoices). Left out of the
+    # payload when not found, so an invoice without lines looks as before.
+    issuer: str | None = Field(default=None, exclude_if=is_empty)
+    customer: str | None = Field(default=None, exclude_if=is_empty)
+    invoice_number: str | None = Field(default=None, exclude_if=is_empty)
+    payment_reference: str | None = Field(default=None, exclude_if=is_empty)
+    payment_account: str | None = Field(default=None, exclude_if=is_empty)
+    lines: list[dict[str, Any]] | None = Field(default=None, exclude_if=is_empty)  # with calculated, line_ok
+    lines_total: float | None = Field(default=None, exclude_if=is_empty)  # sum of the line amounts
+    difference: float | None = Field(default=None, exclude_if=is_empty)  # invoice total - calculated total
+    adds_up: bool | None = Field(default=None, exclude_if=is_empty)  # True: every line and the total add up
 
 
 class HandoffPayload(BaseModel):

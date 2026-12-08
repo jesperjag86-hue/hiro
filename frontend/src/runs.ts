@@ -2,7 +2,7 @@
 // Horizon each card on the board links to /runs/<run id>. nginx sends /api/runs
 // and /api/info to the run service (frontend/nginx.conf). No login.
 
-import { ApiError, defaultApiOptions, errorDetail, type ApiOptions, type InvoiceResponse } from "./api";
+import { ApiError, defaultApiOptions, errorDetail, type ApiOptions, type InvoiceResponse, type Value } from "./api";
 
 export type RunStatus = "STAGED" | "RUNNING" | "READY" | "STORED";
 
@@ -18,7 +18,7 @@ export interface MailSource {
 export interface RunResult {
   summary: string; // the one line on Horizon's card
   outcome?: string | null; // ok | partial | failed
-  values?: Record<string, string | number | null>; // the invoice's values
+  values?: Record<string, Value>; // the invoice's values (insurance: lines, adds_up, ...)
   problems?: string[];
   error?: string | null;
 }

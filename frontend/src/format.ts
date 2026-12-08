@@ -12,6 +12,8 @@ export function formatValue(value: Value | undefined): string {
   if (typeof value === "number") {
     return value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
+  if (typeof value === "boolean") return value ? "yes" : "no";
+  if (typeof value === "object") return JSON.stringify(value);
   return String(value);
 }
 

@@ -1,11 +1,12 @@
-from dummy_data.realistic import sample_specs
 from dummy_data.basic import basic_samples
+from dummy_data.insurance import insurance_specs
+from dummy_data.realistic import sample_specs
 
 
 def test_sample_data_layout(sample_data):
     data = sample_data
     pdfs = {p.relative_to(data).as_posix() for p in data.glob("*/*.pdf")}
-    expected = set(basic_samples()) | {f"{s.folder}/{s.filename}" for s in sample_specs()}
+    expected = set(basic_samples()) | {f"{s.folder}/{s.filename}" for s in [*sample_specs(), *insurance_specs()]}
     assert pdfs == expected
     for pdf in pdfs:  # every invoice has its answer file next to it
         assert (data / pdf).with_suffix(".json").is_file(), pdf

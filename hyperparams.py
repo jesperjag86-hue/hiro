@@ -50,14 +50,42 @@ You extract the money amounts from the text of one invoice.
 
 Return:
 - currency: the ISO 4217 code the invoice is billed in (for example DKK, SEK, EUR). "kr." on a Danish invoice is DKK. Use null if no currency is stated.
-- net: the amount before VAT (subtotal).
-- vat: the VAT amount (moms / mva), not the rate.
+- net: the amount before VAT (subtotal). On an insurance premium invoice: the total premium before taxes.
+- vat: the VAT amount (moms / mva), not the rate. On an insurance premium invoice, which has no VAT: the total of the insurance taxes and levies (for example IPT, skadesforsikringsafgift, skatt på trafikförsäkringspremie).
 - total: the total including VAT, the amount to pay.
 
 Write amounts as plain numbers with a dot as decimal separator (1.234,56 becomes 1234.56). Ignore VAT numbers, company registration numbers and bank details. Use null for an amount the invoice does not state; never guess.
 """
     prompt: str = "<invoice>\n{text}\n</invoice>"  # {text} = the parsed invoice text
     currency_default: str = "DKK"
+
+
+@dataclass(frozen=True)
+class LineParams:
+    provider: str = "gemini"  # "gemini" or "anthropic" (Claude); API keys in .env
+    model: str = "gemini-3.5-flash-lite"  # nested output (one entry per line): a Gemini model, not Gemma
+    system_prompt: str = """\
+You read one invoice for an insurance broker, usually an insurer's premium invoice to a business client with one line per policy.
+
+Return:
+- issuer: who sent the invoice (the insurer); customer: who is billed (the policyholder).
+- invoice_number; payment_reference: what to quote when paying (OCR, FIK, payment reference); payment_account: where to pay (bank account, Bankgiro, IBAN, sort code and account).
+- lines: every line of the invoice, in order, including discounts, credits, adjustments and fees. For each line:
+  - cover: the kind of cover in English, whatever the invoice's language: building (bygning, fastighet, property buildings), contents (løsøre, inventarie, contents and stock), motor (motorkøretøj, fordon, motor fleet, car, van, truck), liability (ansvar, employers' or public liability), business_interruption (driftstab, avbrott), cargo (transport, gods), workers_compensation (arbejdsskade), cyber, travel, health, other_insurance; fee for fees and charges; discount for discounts, rebates, credits and mid-term adjustments; item for a line that is not insurance.
+  - description: the kind of cover only, as printed; insured_object: what is insured, word for word and complete (address, vehicle and registration, staff, activity); policy_number. In the text the two often run together on one line: "Motorkøretøj, lastbil Iveco Daily, reg. XY 98 765" is description "Motorkøretøj, lastbil" and insured_object "Iveco Daily, reg. XY 98 765"; "Property: Buildings 12 High Street, York YO1 7HH" is "Property: Buildings" and "12 High Street, York YO1 7HH". A fee or discount line usually has no insured object.
+  - period_start and period_end of the cover, YYYY-MM-DD.
+  - premium: the amount before tax; tax: the tax on this line as printed (0 if printed as 0); amount: the line's total as printed. Credits and discounts are negative.
+- tax_below_lines: VAT or tax added below the lines that is NOT already included in the line amounts; null when the lines already include their tax (a "total tax" row that only sums the lines' tax is not added below).
+- total: the total to pay, as printed.
+
+Write dates as YYYY-MM-DD (numeric dates are day-first unless the year comes first) and amounts as plain numbers with a dot as decimal separator (1.234,56 becomes 1234.56; 12 500,00 becomes 12500.00). Copy amounts as printed; do not calculate or correct them. Use null for anything the invoice does not state; never guess.
+"""
+    prompt: str = "<invoice>\n{text}\n</invoice>"  # {text} = the parsed invoice text
+
+
+@dataclass(frozen=True)
+class CheckParams:
+    tolerance: float = 0.01  # amounts this close are equal (rounding to cents)
 
 
 @dataclass(frozen=True)
@@ -79,4 +107,6 @@ class PipelineConfig:
     parse: ParseParams = field(default_factory=ParseParams)
     dates: DateParams = field(default_factory=DateParams)
     amounts: AmountParams = field(default_factory=AmountParams)
+    lines: LineParams = field(default_factory=LineParams)
+    check: CheckParams = field(default_factory=CheckParams)
     run: RunSettings = field(default_factory=RunSettings)

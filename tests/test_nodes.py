@@ -17,12 +17,15 @@ def test_sample_invoice_matches_expected(tmp_path, mock_gemini, sample_data):
 
 def test_every_sample_matches_its_answer_file(tmp_path, mock_gemini, sample_data):
     """Each sample <name>.pdf has <name>.json with the correct answer."""
+    from pipeline.evaluate import EvalSettings, compare
+
     pdfs = sorted(sample_data.glob("*/*.pdf"))
-    assert len(pdfs) == 9
+    assert len(pdfs) == 12
     for pdf in pdfs:
         answer = json.loads(pdf.with_suffix(".json").read_text())
         out = run_one(pdf, get_config(), tmp_path)
-        assert extracted(out) == answer, pdf.name
+        result = compare(answer, extracted(out), EvalSettings())
+        assert result["correct"] == result["total"], (pdf.name, result["keys"])
 
 
 @pytest.mark.parametrize("raw,iso", [

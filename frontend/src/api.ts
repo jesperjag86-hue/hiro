@@ -3,7 +3,9 @@
 
 export type Status = "ok" | "partial" | "failed";
 
-export type Value = string | number | null;
+// A value the pipeline extracted: mostly text and numbers; insurance invoices add
+// lines (a list of objects) and adds_up (true/false).
+export type Value = string | number | boolean | null | Value[] | { [key: string]: Value };
 
 export interface StepReport {
   status: string;

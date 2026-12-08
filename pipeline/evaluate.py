@@ -34,9 +34,17 @@ def is_number(value: Any) -> bool:
 
 def is_correct(expected: Any, got: Any, settings: EvalSettings) -> bool:
     """By the type of the expected value: numbers within the tolerance, text
-    ignoring surrounding spaces and upper/lower case, empty only equals empty."""
+    ignoring surrounding spaces and upper/lower case, empty only equals empty,
+    true/false exactly, objects key by key (the expected keys) and lists item by item."""
     if expected is None or got is None:
         return expected is None and got is None
+    if isinstance(expected, bool) or isinstance(got, bool):
+        return expected is got
+    if isinstance(expected, dict):  # every key of the expected object (more keys in the result are fine)
+        return isinstance(got, dict) and all(is_correct(v, got.get(k), settings) for k, v in expected.items())
+    if isinstance(expected, list):  # the same number of items, each right, in order
+        return (isinstance(got, list) and len(got) == len(expected)
+                and all(is_correct(e, g, settings) for e, g in zip(expected, got)))
     if is_number(expected):
         try:
             return abs(float(expected) - float(got)) <= settings.number_tolerance

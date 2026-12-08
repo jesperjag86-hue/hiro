@@ -69,7 +69,9 @@ def test_cache_key_is_hyperparameters_and_input_only(tmp_path, sample_data, mock
     from pipeline.handoff import handoff
     from pipeline.llm import RateLimiter
     from pipeline.nodes.amounts import extract_amounts
+    from pipeline.nodes.check import check_lines
     from pipeline.nodes.dates import extract_dates
+    from pipeline.nodes.lines import extract_lines
     from pipeline.nodes.parse import parse_pdf
     from pipeline.runtime import Runtime
 
@@ -80,11 +82,15 @@ def test_cache_key_is_hyperparameters_and_input_only(tmp_path, sample_data, mock
         g.add_node(step("parse", parse_pdf, cfg.parse))
         g.add_node(step("dates", dates_fn, cfg.dates))
         g.add_node(step("amounts", extract_amounts, cfg.amounts))
+        g.add_node(step("lines", extract_lines, cfg.lines))
+        g.add_node(step("check", check_lines, cfg.check))
         g.add_node("handoff", handoff)
         g.add_edge(START, "parse")
         g.add_edge("parse", "dates")
         g.add_edge("parse", "amounts")
-        g.add_edge(["dates", "amounts"], "handoff")
+        g.add_edge("parse", "lines")
+        g.add_edge("lines", "check")
+        g.add_edge(["dates", "amounts", "check"], "handoff")
         g.add_edge("handoff", END)
         rt = Runtime(cache=Cache(tmp_path / ".cache"), limiter=RateLimiter(0))
         pdf = sample_data / "acme_ab" / "invoice_2026_001.pdf"
@@ -97,11 +103,11 @@ def test_cache_key_is_hyperparameters_and_input_only(tmp_path, sample_data, mock
     def changed_extract_dates(parsed, params, rt):  # "new code", same settings
         return extract_dates(parsed, params, rt)
 
-    assert run_with(extract_dates) == {"parse": "miss", "dates": "miss", "amounts": "miss"}
+    assert run_with(extract_dates) == {"parse": "miss", "dates": "miss", "amounts": "miss", "lines": "miss", "check": "miss"}
     assert run_with(changed_extract_dates)["dates"] == "hit"
     import shutil
     shutil.rmtree(tmp_path / ".cache" / "dates")  # what the README says to do after a code change
-    assert run_with(changed_extract_dates) == {"parse": "hit", "dates": "miss", "amounts": "hit"}
+    assert run_with(changed_extract_dates) == {"parse": "hit", "dates": "miss", "amounts": "hit", "lines": "hit", "check": "hit"}
 
 
 def test_steps_take_their_input_and_number_from_the_graph():
@@ -112,17 +118,19 @@ def test_steps_take_their_input_and_number_from_the_graph():
 
     cfg = get_config()
     g = StateGraph(InvoiceState)
-    parse, dates, amounts = (step(n, lambda *a: None, getattr(cfg, n)) for n in ("parse", "dates", "amounts"))
-    for s in (parse, dates, amounts):
+    steps = [step(n, lambda *a: None, getattr(cfg, n)) for n in ("parse", "dates", "amounts", "lines", "check")]
+    for s in steps:
         g.add_node(s)
     g.add_node("handoff", handoff)
     g.add_edge(START, "parse")
     g.add_edge("parse", "dates")
     g.add_edge("parse", "amounts")
-    g.add_edge(["dates", "amounts"], "handoff")
+    g.add_edge("parse", "lines")
+    g.add_edge("lines", "check")
+    g.add_edge(["dates", "amounts", "check"], "handoff")
     connect_steps(g, cfg)
-    assert [(s.name, s.upstream, s.number) for s in (parse, dates, amounts)] == [
-        ("parse", None, 1), ("dates", "parse", 2), ("amounts", "parse", 3)]
+    assert [(s.name, s.upstream, s.number) for s in steps] == [
+        ("parse", None, 1), ("dates", "parse", 2), ("amounts", "parse", 3), ("lines", "parse", 4), ("check", "lines", 5)]
 
 
 def test_step_with_two_input_steps_is_rejected():
@@ -132,11 +140,13 @@ def test_step_with_two_input_steps_is_rejected():
 
     cfg = get_config()
     g = StateGraph(InvoiceState)
-    for n in ("parse", "dates", "amounts"):
+    for n in ("parse", "dates", "amounts", "lines", "check"):
         g.add_node(step(n, lambda *a: None, getattr(cfg, n)))
     g.add_edge(START, "parse")
     g.add_edge(START, "dates")
     g.add_edge(["parse", "dates"], "amounts")
+    g.add_edge("parse", "lines")
+    g.add_edge("lines", "check")
     with pytest.raises(ValueError, match="'amounts' has more than one input step"):
         connect_steps(g, cfg)
 
@@ -147,7 +157,7 @@ def test_node_that_never_ran_is_not_flagged(tmp_path):
     (data / "broken.pdf").write_bytes(b"not a pdf")
     rec = run_pipeline(get_config(), data_dir=tmp_path / ".data", run_root=tmp_path / ".run",
                        cache_root=tmp_path / ".cache")
-    assert rec["params_check"] == {"unused": {}, "not_run": ["parse", "dates", "amounts"]}
+    assert rec["params_check"] == {"unused": {}, "not_run": ["parse", "dates", "amounts", "lines", "check"]}
 
 
 def test_prompts_from_hyperparams_are_sent(workdir, mock_gemini):
@@ -178,7 +188,8 @@ def test_params_section_without_node_fails():
         vat: VatParams = field(default_factory=VatParams)
 
     base = get_config("llm")
-    cfg = WithExtra(parse=base.parse, dates=base.dates, amounts=base.amounts, run=base.run)
+    cfg = WithExtra(parse=base.parse, dates=base.dates, amounts=base.amounts, lines=base.lines,
+                    check=base.check, run=base.run)
     with pytest.raises(ValueError, match="'vat' has no step"):
         invoice_graph(cfg)
 
@@ -190,12 +201,14 @@ def test_step_without_hyperparameters_fails():
 
     cfg = get_config()
     g = StateGraph(InvoiceState)
-    for n in ("parse", "dates", "amounts"):
+    for n in ("parse", "dates", "amounts", "lines", "check"):
         g.add_node(step(n, lambda *a: None, getattr(cfg, n)))
     g.add_node(step("supplier", lambda *a: None, cfg.dates))
     g.add_edge(START, "parse")
     g.add_edge("parse", "dates")
     g.add_edge("parse", "amounts")
+    g.add_edge("parse", "lines")
+    g.add_edge("lines", "check")
     g.add_edge("parse", "supplier")
     with pytest.raises(ValueError, match="step 'supplier' has no hyperparameter section"):
         compile_graph(g, cfg)
@@ -233,7 +246,7 @@ def test_later_steps_rerun_only_if_the_upstream_result_changed(tmp_path, sample_
     import shutil
     run()
     shutil.rmtree(tmp_path / ".cache" / "parse")  # parse again: same text
-    assert run() == {"parse": "miss", "dates": "hit", "amounts": "hit"}
+    assert run() == {"parse": "miss", "dates": "hit", "amounts": "hit", "lines": "hit", "check": "hit"}
 
     # Simulate changed parse code: a different cached parse result for this PDF.
     entry = next((tmp_path / ".cache" / "parse").glob("*/result.json"))
@@ -242,4 +255,5 @@ def test_later_steps_rerun_only_if_the_upstream_result_changed(tmp_path, sample_
     entry.write_text(json.dumps(record))
     mock_gemini.answers = [(t + "\nnew line", a) if t in record["result"]["text"] else (t, a)
                            for t, a in mock_gemini.answers]
-    assert run() == {"parse": "hit", "dates": "miss", "amounts": "miss"}
+    # lines reads the new text, finds the same lines: check is not run again
+    assert run() == {"parse": "hit", "dates": "miss", "amounts": "miss", "lines": "miss", "check": "hit"}
