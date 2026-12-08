@@ -730,3 +730,63 @@ input.amount {
     width: 8rem;
   }
 }
+
+/* ---- the checks (tax, commission, the policy in HIPPO, duplicates, payment account, due date) ---- */
+
+.lamp-on-amber {
+  background: radial-gradient(circle at 35% 35%, #fff6dd, #ffc845 45%, #d99a00);
+  box-shadow: 0 0 6px 2px rgba(255, 200, 69, 0.7);
+}
+
+.checks {
+  margin-top: 18px;
+}
+
+.checks h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.checks-table th {
+  white-space: nowrap;
+  width: 13rem;
+  vertical-align: top;
+}
+
+.checks-table td {
+  vertical-align: top;
+}
+
+.check-bad td {
+  color: var(--bad);
+}
+
+.check-none td {
+  color: var(--muted);
+}
+
+.check-details {
+  margin-top: 4px;
+  font-size: 0.85rem;
+  color: var(--text);
+}
+
+.check-details ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+input.wide-input {
+  min-width: 18rem;
+}
+
+@media (max-width: 640px) {
+  .checks-table th {
+    width: auto;
+    white-space: normal;
+  }
+  input.wide-input {
+    min-width: 0;
+  }
+}

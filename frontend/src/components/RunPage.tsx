@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, defaultApiOptions, type ApiOptions } from "../api";
 import { formatWhen } from "../format";
-import { cardUrl, getInfo, getRun, listRuns, readAgain, runPath, storeRun, type Run } from "../runs";
+import { bookingUrl, cardUrl, getInfo, getRun, listRuns, readAgain, runPath, storeRun, type Run } from "../runs";
 import { editorName } from "../editor";
 import { BrandBar } from "./BrandBar";
 import { InvoiceDetails } from "./ResultCard";
+import { ChecksPanel } from "./Checks";
 import { CorrectionForm, CorrectionsList, LetterPanel } from "./Review";
 
 export interface RunPageProps {
@@ -162,11 +163,17 @@ export function RunPage({ id, api: apiProp, brand = "Howden", pollMs = 3000 }: R
               </p>
             )}
             {!reading && !run.error && run.result && (
-              <p className="run-result">{run.corrected?.summary ?? run.result.summary}</p>
+              <p className="run-result">{run.card_line ?? run.corrected?.summary ?? run.result.summary}</p>
             )}
 
             {!reading && shown && (
               <InvoiceDetails result={shown} premiumCheck={premiumCheck} readValues={run.corrected?.read_values} />
+            )}
+            {!reading && shown && (
+              <ChecksPanel
+                checks={run.checks}
+                lines={Array.isArray(shown.invoice.values.lines) ? (shown.invoice.values.lines as never) : []}
+              />
             )}
 
             <div className="run-actions">
@@ -190,7 +197,12 @@ export function RunPage({ id, api: apiProp, brand = "Howden", pollMs = 3000 }: R
                   ✓ {run.error ? "Marked as handled" : "Stored"}
                   {run.stored_by ? ` by ${run.stored_by}` : ""}, {formatWhen(run.stored_at)}. The card in Horizon is
                   completed.
-                  {run.result?.premium_check?.insurer && " Its premiums are kept for next year's premium index check."}
+                  {run.result?.premium_check?.insurer && " Its premiums are kept for next year's premium index check."}{" "}
+                  {!run.error && (
+                    <a href={bookingUrl(run.id, api)} download>
+                      Download the booking file (CSV)
+                    </a>
+                  )}
                 </p>
               )}
             </div>

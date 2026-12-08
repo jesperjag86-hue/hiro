@@ -4,21 +4,28 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
+from typing import TYPE_CHECKING
 from concurrent.futures import Future, ThreadPoolExecutor
 
 from .horizon import Horizon
-from .premiums import PremiumIndexDefaults, with_premium_note
 from .reading import PipelineDown, Read, ReadFailed, failed_line, result_line, structured_result
 from .settings import RunServiceSettings
 from .store import Run, RunStore
 
+if TYPE_CHECKING:
+    from .review import Review
+
 
 class Worker:
-    def __init__(self, settings: RunServiceSettings, store: RunStore, horizon: Horizon, read: Read):
+    def __init__(self, settings: RunServiceSettings, store: RunStore, horizon: Horizon, read: Read,
+                 review: Review | None = None):
         self.settings = settings
         self.store = store
         self.horizon = horizon
         self.read = read
+        self.review = review  # the checks after a read, and the due date warnings
+        self._due_checked = 0.0
         self.paused = False  # Horizon's demo control "Pause AI apps": waiting runs stay waiting
         self.log = logging.getLogger("hiro.runs.worker")
         self._pool = ThreadPoolExecutor(max_workers=settings.read_workers, thread_name_prefix="hiro-read")
@@ -30,9 +37,25 @@ class Worker:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
+    def warn_due(self, every_seconds: float = 300) -> int:
+        """Puts a warning on the card of every result not stored that became due soon or
+        overdue (at most every few minutes). Returns how many cards were updated."""
+        if self.review is None or time.monotonic() - self._due_checked < every_seconds:
+            return 0
+        self._due_checked = time.monotonic()
+        warned = self.review.due_warnings()
+        for run, line in warned:
+            self.horizon.read(run, line)
+            self.log.info("Due date warning on %s: %s", run.id, line[:80])
+        return len(warned)
+
     def run_once(self, wait: bool = False) -> None:
         """Starts reading the waiting runs and sends Horizon's updates. With wait=True
         (tests) it returns when the reading is done and its updates are sent."""
+        try:
+            self.warn_due()
+        except Exception:
+            self.log.exception("Due date warnings failed")
         self.horizon.flush()
         futures: list[Future[None]] = []
         if not self.paused:
@@ -80,11 +103,12 @@ class Worker:
             error = f"unexpected error ({type(e).__name__})"
             summary = failed_line(error)
         result = structured_result(answer, summary, error)
-        if answer is not None and not error:  # a premium invoice: is each increase within the index?
-            check = self.store.premium_check(result["values"], PremiumIndexDefaults())
-            if check is not None:
-                summary = with_premium_note(summary, check)
-                result.update(summary=summary, premium_check=check)
+        if answer is not None and not error and self.review is not None:
+            try:  # the premium index and the checks (tax, policy, duplicates, payment, ...)
+                result = self.review.after_read(run, result)
+                summary = result["summary"]
+            except Exception:  # a check must never stop the result from reaching the board
+                self.log.exception("Checking %s failed", run.id)
         if self.store.finish(run.id, answer, result, error):  # False: removed meanwhile (demo reset)
             self.horizon.read(run, summary)  # Horizon's card shows the summary line
             self.log.info("Read %s: %s", run.id, summary)

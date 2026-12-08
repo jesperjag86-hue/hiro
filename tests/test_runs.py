@@ -123,7 +123,8 @@ def hiro(tmp_path):
 def test_one_mail_with_three_invoices_gives_three_runs_each_with_its_own_card_and_link(hiro):
     client, state, horizon, pipeline = hiro
     for name in ("a.pdf", "b.pdf", "c.pdf"):  # the mail handler hands over one PDF per call
-        assert deliver(client, [(name, PDF)]).json() == {"ok": True, "placed": [name]}
+        # three different invoices (the same PDF three times would be a duplicate)
+        assert deliver(client, [(name, PDF + name.encode())]).json() == {"ok": True, "placed": [name]}
     state.worker.run_once(wait=True)
 
     runs = client.get("/api/runs?mail=m7").json()["runs"]
@@ -453,7 +454,8 @@ def test_the_result_is_json_with_the_summary_values_and_problems(tmp_path):
         deliver(client, [("a.pdf", PDF)])
         api.state.worker.run_once(wait=True)
         r = client.get("/api/runs").json()["runs"][0]
-        assert r["result"] == {
+        assert r["result"]["checks"]["status"] == "ok"  # the checks (runs/checks.py): nothing found
+        assert {k: v for k, v in r["result"].items() if k != "checks"} == {
             "summary": "Total unknown, due 2026-12-20. amounts: no total found. Needs a manual check.",
             "outcome": "partial",
             "values": {"invoice_date": "2026-11-20", "due_date": "2026-12-20", "currency": "DKK",

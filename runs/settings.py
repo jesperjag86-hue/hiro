@@ -32,6 +32,10 @@ class RunServiceSettings:
     poll_seconds: float = 2  # how often waiting runs and Horizon updates are checked
     max_pdf_mb: float = 25  # the pipeline refuses more
     retry_seconds: tuple[int, ...] = (5, 15, 30, 60)  # waits before resending to Horizon
+    # HIPPO, to check an invoice's lines against the policies it stored (GET /api/records,
+    # with inbox_token); empty: that check is off. In Docker: http://hippo:8002
+    hippo_url: str = ""
+    due_warning_days: int = 7  # an invoice not stored and due within this many days gets a warning
 
     @property
     def horizon_configured(self) -> bool:

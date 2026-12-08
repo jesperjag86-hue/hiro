@@ -23,6 +23,9 @@ tests and local development; the same code for both (SQLAlchemy Core).
                run and read, the field, the value read and the value corrected, who, when
     customer_letters  letters to the policyholder about premiums outside the index
                (runs/letters.py), as sent, with who sent them and when
+    tax_rules, commission_rates, payment_accounts  the rules of the invoice checks
+               (runs/checks.py): tax rate per country and cover, the broker's commission
+               per insurer and cover, the insurers' known payment accounts
     schema_version  which of the migrations below this database has had
     run_results  a view: one row per finished read, with the invoice's values as
                columns (dates, currency, net, VAT, total) - for queries and exports
@@ -104,6 +107,9 @@ class Schema:
     premium_changes: Table
     corrections: Table
     customer_letters: Table
+    tax_rules: Table
+    commission_rates: Table
+    payment_accounts: Table
 
 
 def schema() -> Schema:
@@ -133,6 +139,7 @@ def schema() -> Schema:
         Column("created_at", when, nullable=False),
         Column("stored_at", when),  # when an employee pressed Store
         Column("stored_by", Text),  # who pressed it (the name on the page)
+        Column("due_warned", String(40)),  # the due date warning last put on the card (status and day)
     )
     reads = Table(
         "reads", md,
@@ -219,9 +226,37 @@ def schema() -> Schema:
         Column("sent_by", Text),
         Column("sent_at", when, nullable=False),
     )
+    tax_rules = Table(
+        "tax_rules", md,
+        Column("n", Integer, primary_key=True, autoincrement=True),
+        Column("country", String(40), nullable=False),
+        Column("cover", String(40), nullable=False),  # building, motor, ..., fee, discount
+        Column("rate_pct", Float),  # empty: the tax cannot be checked from the invoice
+        Column("note", Text),
+        Column("updated_at", when, nullable=False),
+        UniqueConstraint("country", "cover"),
+    )
+    commission_rates = Table(
+        "commission_rates", md,
+        Column("n", Integer, primary_key=True, autoincrement=True),
+        Column("insurer", String(100), nullable=False),  # * = every insurer
+        Column("cover", String(40), nullable=False),  # * = every cover
+        Column("rate_pct", Float, nullable=False),
+        Column("updated_at", when, nullable=False),
+        UniqueConstraint("insurer", "cover"),
+    )
+    payment_accounts = Table(
+        "payment_accounts", md,
+        Column("n", Integer, primary_key=True, autoincrement=True),
+        Column("insurer", String(100), nullable=False),
+        Column("account", Text, nullable=False),
+        Column("note", Text),
+        Column("updated_at", when, nullable=False),
+        UniqueConstraint("insurer", "account"),
+    )
     Table("schema_version", md, Column("version", Integer, nullable=False))
     return Schema(md, documents, runs, reads, outbox, insurers, last_year_premiums, premium_changes, corrections,
-                  customer_letters)
+                  customer_letters, tax_rules, commission_rates, payment_accounts)
 
 
 def migrations(dialect: str) -> list[list[str]]:
@@ -678,13 +713,131 @@ class RunStore:
                       {"premium": float(there["premium"]), "currency": there["currency"]}, None, by, "page")
             return True
 
-    def premium_changes(self, limit: int = 50) -> list[dict[str, Any]]:
+    def premium_changes(self, limit: int = 50, tables: tuple[str, ...] | None = None) -> list[dict[str, Any]]:
         t = self.t
+        query = select(t.premium_changes)
+        if tables:
+            query = query.where(t.premium_changes.c.table_name.in_(tables))
         with self.engine.connect() as c:
-            rows = c.execute(select(t.premium_changes).order_by(t.premium_changes.c.n.desc()).limit(limit)).mappings().all()
+            rows = c.execute(query.order_by(t.premium_changes.c.n.desc()).limit(limit)).mappings().all()
         return [{"table": r["table_name"], "item": r["item"], "field": r["field"], "old_value": r["old_value"],
                  "new_value": r["new_value"], "changed_by": r["changed_by"], "source": r["source"],
                  "changed_at": iso(r["changed_at"])} for r in rows]
+
+    # ---- the rules of the checks (runs/checks.py) ----
+    def add_rules(self, defaults: Any) -> None:
+        """Adds the default rules that are not there yet; never changes one that is."""
+        t = self.t
+        with self.engine.begin() as c:
+            have = {(r[0], r[1]) for r in c.execute(select(t.tax_rules.c.country, t.tax_rules.c.cover))}
+            for rule in defaults.tax_rules:
+                if (rule.country, rule.cover) not in have:
+                    c.execute(insert(t.tax_rules).values(country=rule.country, cover=rule.cover, rate_pct=rule.rate_pct,
+                                                         note=rule.note or None, updated_at=now()))
+            have = {(r[0], r[1]) for r in c.execute(select(t.commission_rates.c.insurer, t.commission_rates.c.cover))}
+            for rate in defaults.commission_rates:
+                if (rate.insurer, rate.cover) not in have:
+                    c.execute(insert(t.commission_rates).values(insurer=rate.insurer, cover=rate.cover,
+                                                                rate_pct=rate.rate_pct, updated_at=now()))
+            have = {(r[0], r[1]) for r in c.execute(select(t.payment_accounts.c.insurer, t.payment_accounts.c.account))}
+            for account in defaults.payment_accounts:
+                if (account.insurer, account.account) not in have:
+                    c.execute(insert(t.payment_accounts).values(insurer=account.insurer, account=account.account,
+                                                                note=account.note or None, updated_at=now()))
+
+    def _rows(self, table: Table, *order: Any) -> list[dict[str, Any]]:
+        with self.engine.connect() as c:
+            rows = c.execute(select(table).order_by(*order)).mappings().all()
+        return [{k: (iso(v) if k == "updated_at" else v) for k, v in r.items() if k != "n"} for r in rows]
+
+    def tax_rules(self) -> list[dict[str, Any]]:
+        return self._rows(self.t.tax_rules, self.t.tax_rules.c.country, self.t.tax_rules.c.cover)
+
+    def commission_rates(self) -> list[dict[str, Any]]:
+        return self._rows(self.t.commission_rates, self.t.commission_rates.c.insurer, self.t.commission_rates.c.cover)
+
+    def payment_accounts(self) -> list[dict[str, Any]]:
+        return self._rows(self.t.payment_accounts, self.t.payment_accounts.c.insurer)
+
+    def set_tax_rule(self, country: str, cover: str, rate_pct: float | None, by: str | None) -> None:
+        t = self.t.tax_rules
+        with self.engine.begin() as c:
+            row = c.execute(select(t).where(t.c.country == country, t.c.cover == cover)).mappings().first()
+            item = f"{country} {cover}"
+            if row is None:
+                c.execute(insert(t).values(country=country, cover=cover, rate_pct=rate_pct, updated_at=now()))
+                self._log(c, "tax_rules", item, "added", None, rate_pct, by, "page")
+            elif row["rate_pct"] != rate_pct:
+                c.execute(update(t).where(t.c.n == row["n"]).values(rate_pct=rate_pct, updated_at=now()))
+                self._log(c, "tax_rules", item, "rate_pct", row["rate_pct"], rate_pct, by, "page")
+
+    def set_commission_rate(self, insurer: str, cover: str, rate_pct: float, by: str | None) -> None:
+        t = self.t.commission_rates
+        with self.engine.begin() as c:
+            row = c.execute(select(t).where(t.c.insurer == insurer, t.c.cover == cover)).mappings().first()
+            item = f"{insurer} {cover}"
+            if row is None:
+                c.execute(insert(t).values(insurer=insurer, cover=cover, rate_pct=rate_pct, updated_at=now()))
+                self._log(c, "commission_rates", item, "added", None, rate_pct, by, "page")
+            elif row["rate_pct"] != rate_pct:
+                c.execute(update(t).where(t.c.n == row["n"]).values(rate_pct=rate_pct, updated_at=now()))
+                self._log(c, "commission_rates", item, "rate_pct", row["rate_pct"], rate_pct, by, "page")
+
+    def add_payment_account(self, insurer: str, account: str, by: str | None) -> bool:
+        t = self.t.payment_accounts
+        with self.engine.begin() as c:
+            if c.execute(select(t.c.n).where(t.c.insurer == insurer, t.c.account == account)).first():
+                return False
+            c.execute(insert(t).values(insurer=insurer, account=account, updated_at=now()))
+            self._log(c, "payment_accounts", insurer, "added", None, account, by, "page")
+            return True
+
+    def delete_payment_account(self, insurer: str, account: str, by: str | None) -> bool:
+        t = self.t.payment_accounts
+        with self.engine.begin() as c:
+            gone = c.execute(delete(t).where(t.c.insurer == insurer, t.c.account == account)).rowcount > 0
+            if gone:
+                self._log(c, "payment_accounts", insurer, "deleted", account, None, by, "page")
+            return gone
+
+    # ---- duplicates and due dates ----
+    def other_runs_of(self, run_id: str, pdf_sha256: str, insurer: str | None,
+                      invoice_number: str | None) -> list[dict[str, Any]]:
+        """Other runs of the same PDF, or (from their latest result) the same insurer and invoice number."""
+        t = self.t
+        with self.engine.connect() as c:
+            rows = c.execute(select(t.runs.c.id, t.runs.c.title, t.runs.c.task_short_id, t.runs.c.status,
+                                    t.runs.c.document_sha256, t.runs.c.result, t.runs.c.created_at)
+                             .where(t.runs.c.id != run_id).order_by(t.runs.c.n)).mappings().all()
+        number = (invoice_number or "").strip().casefold()
+        found = []
+        for r in rows:
+            values = (r["result"] or {}).get("values") or {}
+            if r["document_sha256"] == pdf_sha256:
+                reason = "the same PDF"
+            elif (number and str(values.get("invoice_number") or "").strip().casefold() == number
+                  and insurer and insurer.casefold() in str(values.get("issuer") or "").casefold()):
+                reason = f"the same invoice number {invoice_number} from {insurer}"
+            else:
+                continue
+            found.append({"id": r["id"], "title": r["title"], "task_short_id": r["task_short_id"],
+                          "status": r["status"], "created_at": iso(r["created_at"]), "reason": reason})
+        return found
+
+    def ready_runs(self) -> list[Run]:
+        return self._runs_where(self.t.runs.c.status == "READY")
+
+    def _runs_where(self, where: Any) -> list[Run]:
+        with self.engine.connect() as c:
+            return self._runs(c, where)
+
+    def due_warned(self, run_id: str) -> str | None:
+        with self.engine.connect() as c:
+            return c.execute(select(self.t.runs.c.due_warned).where(self.t.runs.c.id == run_id)).scalar()
+
+    def set_due_warned(self, run_id: str, value: str) -> None:
+        with self.engine.begin() as c:
+            c.execute(update(self.t.runs).where(self.t.runs.c.id == run_id).values(due_warned=value))
 
     # ---- corrections (runs/corrections.py) ----
     def add_corrections(self, run_id: str, read_number: int, rows: list[dict[str, Any]], by: str | None) -> None:

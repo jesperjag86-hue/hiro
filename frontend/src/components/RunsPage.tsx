@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { ApiError, defaultApiOptions, type ApiOptions } from "../api";
 import { formatWhen } from "../format";
 import { label } from "../format";
-import { cardUrl, getAccuracy, getInfo, listRuns, runPath, type Accuracy, type Run } from "../runs";
+import { bookingUrl, cardUrl, getAccuracy, getInfo, listRuns, runPath, type Accuracy, type Run } from "../runs";
 import { BrandBar } from "./BrandBar";
+import { CheckLamp, dueStatus } from "./Checks";
 import { SmallIndexLamp, SmallLamp } from "./Lines";
 import { RunStatusBadge } from "./RunPage";
 
@@ -36,6 +37,10 @@ export function RunsPage({ api: apiProp, brand = "Howden" }: { api?: ApiOptions;
           <h1>Runs</h1>
           <span className="page-links">
             <a href="/premiums">Premium index →</a>
+            <a href="/rules">Rules →</a>
+            <a href={bookingUrl(null, api)} download>
+              Booking file (CSV) ↓
+            </a>
             <a href="/">Upload PDFs by hand →</a>
           </span>
         </div>
@@ -57,6 +62,8 @@ export function RunsPage({ api: apiProp, brand = "Howden" }: { api?: ApiOptions;
                 <th>Status</th>
                 <th>Adds up</th>
                 <th>Index</th>
+                <th>Checks</th>
+                <th>Due</th>
                 <th>Received</th>
                 <th>Mail</th>
               </tr>
@@ -86,6 +93,19 @@ export function RunsPage({ api: apiProp, brand = "Howden" }: { api?: ApiOptions;
                   </td>
                   <td>
                     <SmallIndexLamp check={run.result?.premium_check} />
+                  </td>
+                  <td>
+                    <CheckLamp status={run.result?.checks?.status} />
+                  </td>
+                  <td className="small">
+                    {run.result?.values?.due_date ? (
+                      <>
+                        <CheckLamp status={dueStatus(run.result.values.due_date, run.status === "STORED")} title="Payment date" />{" "}
+                        {String(run.result.values.due_date)}
+                      </>
+                    ) : (
+                      "—"
+                    )}
                   </td>
                   <td>{formatWhen(run.created_at)}</td>
                   <td className="muted">{run.source?.subject ?? "—"}</td>

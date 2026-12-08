@@ -22,6 +22,7 @@ export interface RunResult {
   problems?: string[];
   error?: string | null;
   premium_check?: PremiumCheck | null; // premium invoices: each policy's increase against the insurer's index
+  checks?: Checks | null; // the checks when it was read (the run page shows them as they are now)
 }
 
 /** One policy line compared with last year's premium (runs/premiums.py). */
@@ -115,6 +116,54 @@ export interface Run {
   corrected?: Corrected | null; // the values with the corrections on top; null: none
   letter_draft?: LetterDraft | null; // premiums outside the index: a letter to the policyholder
   letters?: SentLetter[];
+  checks?: Checks | null; // the checks now (runs/checks.py)
+  card_line?: string | null; // the line on Horizon's card now
+}
+
+/** ok: green · bad: red, a person must look · warn: amber · none: not checked (the note says why). */
+export type CheckStatus = "ok" | "bad" | "warn" | "none";
+
+export interface Check {
+  status: CheckStatus;
+  note: string;
+  [detail: string]: unknown;
+}
+
+export interface Checks {
+  status: CheckStatus; // the worst of them, without the due date
+  duplicate: Check & { runs: { id: string; title: string; task_short_id: string | null; reason: string }[] };
+  payment: Check & { account: string | null; known: string[] };
+  policy: Check & { lines: { line: number; policy_number: string; found: boolean | null; differences: string[]; ok: boolean | null }[] };
+  tax: Check & { lines: { line: number; cover: string | null; rate_pct: number | null; expected: number | null; tax: number | null; ok: boolean | null }[] };
+  commission: Check & { expected: number | null; stated: number | null; currency?: string; lines: { line: number; cover: string | null; rate_pct: number; commission: number }[] };
+  policies: Check & { missing: { policy_number: string; premium: number; currency?: string | null; description?: string | null }[]; new: string[] };
+  due: Check & { due_date: string | null; days: number | null };
+}
+
+export interface TaxRule {
+  country: string;
+  cover: string;
+  rate_pct: number | null; // null: not checked
+  note: string | null;
+}
+
+export interface CommissionRate {
+  insurer: string; // * = every insurer
+  cover: string; // * = every cover
+  rate_pct: number;
+}
+
+export interface PaymentAccount {
+  insurer: string;
+  account: string;
+  note: string | null;
+}
+
+export interface Rules {
+  tax_rules: TaxRule[];
+  commission_rates: CommissionRate[];
+  payment_accounts: PaymentAccount[];
+  changes: PremiumChange[];
 }
 
 /** A value an employee corrected (runs/corrections.py). field: "total", "lines.3.premium". */
@@ -224,6 +273,48 @@ export function letterSent(
   options: ApiOptions = defaultApiOptions(),
 ): Promise<Run> {
   return call<Run>(`/runs/${encodeURIComponent(id)}/letter`, options, send("POST", { by, ...letter }));
+}
+
+export function getRules(options: ApiOptions = defaultApiOptions()): Promise<Rules> {
+  return call<Rules>("/rules", options);
+}
+
+export function setTaxRule(
+  rule: { country: string; cover: string; rate_pct: number | null },
+  by: string,
+  options: ApiOptions = defaultApiOptions(),
+): Promise<Rules> {
+  return call<Rules>("/rules/tax", options, send("PUT", { by, ...rule, rate_pct: rule.rate_pct ?? "" }));
+}
+
+export function setCommissionRate(
+  rate: { insurer: string; cover: string; rate_pct: number },
+  by: string,
+  options: ApiOptions = defaultApiOptions(),
+): Promise<Rules> {
+  return call<Rules>("/rules/commission", options, send("PUT", { by, ...rate }));
+}
+
+export function addPaymentAccount(
+  account: { insurer: string; account: string },
+  by: string,
+  options: ApiOptions = defaultApiOptions(),
+): Promise<Rules> {
+  return call<Rules>("/rules/accounts", options, send("PUT", { by, ...account }));
+}
+
+export function deletePaymentAccount(
+  account: { insurer: string; account: string },
+  by: string,
+  options: ApiOptions = defaultApiOptions(),
+): Promise<Rules> {
+  const query = new URLSearchParams({ insurer: account.insurer, account: account.account, by });
+  return call<Rules>(`/rules/accounts?${query}`, options, { method: "DELETE" });
+}
+
+/** The booking file (CSV, for the finance system) of one stored invoice, or of all of them. */
+export function bookingUrl(id: string | null, options: ApiOptions = defaultApiOptions()): string {
+  return id ? `${options.base}/runs/${encodeURIComponent(id)}/booking.csv` : `${options.base}/bookings.csv`;
 }
 
 export function getAccuracy(options: ApiOptions = defaultApiOptions()): Promise<Accuracy> {

@@ -105,7 +105,8 @@ def test_a_read_premium_invoice_gets_its_check_and_the_card_says_so(tmp_path):
         run = client.get("/api/runs").json()["runs"][0]
         check = run["result"]["premium_check"]
         assert (check["insurer"], check["checked"], check["outside"], check["ok"]) == ("Länsförsäkringar", 2, 1, False)
-        assert "1 premium rose outside Länsförsäkringar's index. Needs a manual check." in run["result"]["summary"]
+        assert "1 premium rose outside Länsförsäkringar's index." in run["result"]["summary"]
+        assert run["result"]["summary"].endswith("Needs a manual check.")
         premiums = client.get("/api/premiums").json()
         assert premiums["index_year"] == 2026 and premiums["next_year"] == 2027
         assert any(i["name"] == "Codan" for i in premiums["insurers"])

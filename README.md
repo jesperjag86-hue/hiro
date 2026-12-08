@@ -64,6 +64,24 @@ HIRO has no login: **Your name** at the top of each page says who is working (a 
 - **The index fills itself**: storing a premium invoice keeps its premiums (as corrected) as "last year's premium" for the year it covers, so next year's invoice is checked against them (`last_year_premiums`, with the run in `source_run_id`).
 - **Editing the index** (`/premiums`): change an insurer's range, add an insurer, add, change or delete a premium. Every change, here or from a stored invoice, is in **Changes** (`premium_changes`: what, old and new value, who, when, from where).
 
+## The checks of every invoice
+
+After each read the run service checks the invoice (`runs/checks.py`); the run page shows a **Checks** panel with a lamp per check (green ok, red needs a person, amber look at it, grey not checked, with why), the runs list a **Checks** and a **Due** column, and the line on Horizon's card says what needs a person. Corrections are checked again.
+
+| Check | What | Rules (on the `/rules` page) |
+|---|---|---|
+| Duplicate | the same PDF, or the same insurer and invoice number, in another run | — |
+| Payment account | the account on the invoice is one of the insurer's known accounts; red: possible invoice fraud, verify by phone before paying | `payment_accounts` |
+| Policy in HIPPO | each line's premium, period and currency against the policy HIPPO stored (looked up by policy number, `GET /api/records` on HIPPO, `HIPPO_URL`) | — |
+| Tax | each line's tax against the country's rate for its cover (the insurer's country, else the currency's) | `tax_rules` |
+| Commission | the broker's expected commission per line; compared with a commission line on the invoice (kurtage, provision, commission, brokerage) when there is one | `commission_rates` |
+| Policies since last year | policies billed to the same policyholder last year that are not on this invoice, and new ones | `last_year_premiums` |
+| Payment date | due within `DUE_WARNING_DAYS` (7) or overdue while not stored: amber or red, and a ⚠ in front of the card's line on Horizon's board, updated once a day | — |
+
+The rules start as **examples**: UK Insurance Premium Tax 12 % and Danish damage insurance tax 1.1 % are the standard rates; the Danish motor rate, Sweden (motor: traffic premium tax on the traffic part only, which the invoice does not show, so not checked), the commission rates and the payment accounts of the samples must be replaced with the real figures. In demo mode HIPPO knows the sample policies (Aviva's cyber policy at a lower premium, one Länsförsäkringar policy missing), Aviva's known account is not the one on its sample invoice, and Länsförsäkringar billed a truck last year that is not on this year's invoice, so every check has something to show.
+
+**Booking file for the finance system:** a stored invoice has **Download the booking file (CSV)** on its page, and the runs list a booking file of every stored invoice (`GET /api/bookings.csv?since=YYYY-MM-DD`). One row per line (semicolon separated, UTF-8): insurer, policyholder, invoice and payment details, cover, policy, premium, tax and amount (what the policyholder pays), the commission rate and the commission, and what goes on to the insurer (amount minus commission). Corrected values are used.
+
 ## Accuracy (development runs)
 
 `uv run python main.py` adds two evaluation nodes to the graph (`pipeline/evaluate.py`): `evaluate` after `handoff` in every invoice branch compares the result with `<name>.json` next to the PDF and writes `eval.json` into the invoice's run folder; `score` after all branches computes accuracy per key. The keys compared are the keys in the answer file, each against the same key in the result's `values` (in `handoff.json`); no list of keys lives in the code, so adding a key to the answer files adds it to the score. Values are compared by type: numbers within 0.01, text ignoring surrounding spaces and upper/lower case, true/false exactly, objects by the answer's keys and lists item by item; a key missing from the result counts as wrong, and result keys the answer file does not have are listed as `not_checked` in `eval.json`. Invoices without an answer file are not scored.
@@ -131,6 +149,9 @@ Everything HIRO does is kept in one database (`runs/store.py`), so the result of
 | `premium_changes` | change to the premium index | `table_name`, `item`, `field` (or added/deleted), `old_value`, `new_value`, `changed_by`, `source` (page, or `run <id>`), `changed_at` |
 | `corrections` | corrected value | `run_id`, `read_number`, `field` (`total`, `lines.3.premium`), `read_value`, `new_value`, `corrected_by`, `corrected_at` |
 | `customer_letters` | letter sent to a policyholder | `run_id`, `subject`, `text` (as sent), `sent_by`, `sent_at` |
+| `tax_rules` | country and cover | `rate_pct` (empty: not checked), `note` |
+| `commission_rates` | insurer and cover (`*` = every) | `rate_pct` |
+| `payment_accounts` | insurer and account | the account as on the invoice, `note` |
 | `schema_version` | — | which migrations this database has had (see below) |
 | `run_results` (view) | finished read | the invoice's values as columns (`invoice_date`, `due_date`, `currency`, `net`, `vat`, `total`) next to the run, the mail and the settings; `summary` (text) and `result` (JSON); `latest` marks each run's latest read |
 

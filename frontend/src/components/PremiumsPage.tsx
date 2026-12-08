@@ -167,7 +167,10 @@ export function PremiumsPage({ api: apiProp, brand = "Howden" }: { api?: ApiOpti
       <main className="page premium-tables">
         <div className="page-header">
           <h1>Premium index</h1>
-          <a href="/runs">← Runs</a>
+          <span className="page-links">
+            <a href="/rules">Rules →</a>
+            <a href="/runs">← Runs</a>
+          </span>
         </div>
         {error && (
           <p className="error-text" role="alert">

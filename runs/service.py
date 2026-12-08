@@ -15,6 +15,10 @@ For the web page (through its nginx, at /api/...; no login):
     PUT  /api/premiums/insurers/<name>  set an insurer's range (or add the insurer)
     PUT  /api/premiums/policies         add or change last year's premium for a policy
     DELETE /api/premiums/policies/<insurer>/<policy>/<year>
+    GET  /api/rules                     the checks' rules: tax rates, commission rates, payment accounts
+    PUT  /api/rules/tax, /api/rules/commission, PUT|DELETE /api/rules/accounts   change them (logged)
+    GET  /api/runs/<id>/booking.csv     the booking file of one stored invoice (finance system)
+    GET  /api/bookings.csv[?since=YYYY-MM-DD]   the booking file of every stored invoice
 The page sends who did it as "by" (HIRO has no login: the name typed on the page).
 
 For Horizon (container to container, not through the web page):
@@ -41,6 +45,8 @@ from .multipart import parse_form
 from .reading import PipelineClient, Read
 from .settings import RunServiceSettings
 from .premiums import PremiumIndexDefaults
+from .checks import RulesDefaults
+from .hippo import HippoClient, Lookup
 from .review import CorrectionError, Review
 from .store import RunStore
 from .worker import Worker
@@ -52,6 +58,7 @@ def create_service(
     read: Read | None = None,  # tests: a fake pipeline
     send: Send = urllib_send,  # tests: a fake Horizon
     start_worker: bool = True,
+    hippo_lookup: Lookup | None = None,  # tests: a fake HIPPO
 ) -> FastAPI:
     log = logging.getLogger("hiro.runs")
     store = RunStore(settings.database_url)
@@ -61,9 +68,12 @@ def create_service(
         from dummy_data.insurance import last_year_premiums
 
         store.add_last_year_premiums(last_year_premiums())
-    review = Review(store, index)
+    rules = RulesDefaults(due_warning_days=settings.due_warning_days)
+    store.add_rules(rules)  # new rules only: rates and accounts set by hand are kept
+    hippo = HippoClient(settings.hippo_url, settings.inbox_token) if settings.hippo_url and settings.inbox_token else None
+    review = Review(store, index, rules, hippo=hippo_lookup or hippo)
     horizon = Horizon(store, settings, send)
-    worker = Worker(settings, store, horizon, read or PipelineClient(settings))
+    worker = Worker(settings, store, horizon, read or PipelineClient(settings), review)
     max_bytes = int(settings.max_pdf_mb * 1024 * 1024)
 
     @asynccontextmanager
@@ -78,7 +88,7 @@ def create_service(
             worker.stop()
 
     api = FastAPI(title="HIRO runs", lifespan=lifespan)
-    api.state.store, api.state.worker, api.state.horizon = store, worker, horizon
+    api.state.store, api.state.worker, api.state.horizon, api.state.review = store, worker, horizon, review
 
     def found(run_id: str):
         run = store.get(run_id)
@@ -157,6 +167,64 @@ def create_service(
         if not store.delete_premium(insurer, policy_number, year, name):
             raise HTTPException(404, "No such premium")
         return premiums()
+
+    # ---- the rules of the checks (runs/checks.py) ----
+    RULE_TABLES = ("tax_rules", "commission_rates", "payment_accounts")
+
+    @api.get("/api/rules")
+    def get_rules() -> dict[str, Any]:
+        return {"tax_rules": store.tax_rules(), "commission_rates": store.commission_rates(),
+                "payment_accounts": store.payment_accounts(), "changes": store.premium_changes(tables=RULE_TABLES)}
+
+    def text_of(body: dict[str, Any], key: str) -> str:
+        value = str(body.get(key) or "").strip()
+        if not value:
+            raise HTTPException(400, f"{key.replace('_', ' ')} is needed")
+        return value[:200]
+
+    @api.put("/api/rules/tax")
+    def set_tax(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        by = who(body)
+        rate = None if body.get("rate_pct") in (None, "") else percent(body, "rate_pct")
+        store.set_tax_rule(text_of(body, "country"), text_of(body, "cover"), rate, by)
+        return get_rules()
+
+    @api.put("/api/rules/commission")
+    def set_commission(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        by = who(body)
+        store.set_commission_rate(text_of(body, "insurer"), text_of(body, "cover"), percent(body, "rate_pct"), by)
+        return get_rules()
+
+    @api.put("/api/rules/accounts")
+    def add_account(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        by = who(body)
+        store.add_payment_account(text_of(body, "insurer"), text_of(body, "account"), by)
+        return get_rules()
+
+    @api.delete("/api/rules/accounts")
+    def delete_account(insurer: str, account: str, by: str = "") -> dict[str, Any]:
+        name = who({"by": by})
+        if not store.delete_payment_account(insurer, account, name):
+            raise HTTPException(404, "No such account")
+        return get_rules()
+
+    # ---- booking files for the finance system ----
+    def csv_response(content: str, name: str) -> Response:
+        return Response("\ufeff" + content, media_type="text/csv; charset=utf-8",  # BOM: Excel reads UTF-8
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    @api.get("/api/runs/{run_id}/booking.csv")
+    def booking(run_id: str) -> Response:
+        r = found(run_id)
+        if r.status != "STORED" or r.error:
+            raise HTTPException(409, "Only a stored invoice has a booking file")
+        return csv_response(review.booking_csv([r]), f"booking_{r.id}.csv")
+
+    @api.get("/api/bookings.csv")
+    def bookings(since: str | None = None) -> Response:
+        runs = [r for r in store.latest(limit=100000) if r.status == "STORED" and not r.error
+                and (not since or (r.stored_at or "") >= since)]
+        return csv_response(review.booking_csv(list(reversed(runs))), f"bookings{'_since_' + since if since else ''}.csv")
 
     @api.get("/api/accuracy")
     def accuracy() -> dict[str, Any]:
