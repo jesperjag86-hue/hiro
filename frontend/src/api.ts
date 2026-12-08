@@ -51,7 +51,7 @@ export function defaultApiOptions(): ApiOptions {
   return { base: import.meta.env.VITE_API_BASE ?? "/api", fetchFn: (...args) => fetch(...args) };
 }
 
-async function errorDetail(response: Response): Promise<string> {
+export async function errorDetail(response: Response): Promise<string> {
   try {
     const body = await response.json();
     if (typeof body?.detail === "string") return body.detail;

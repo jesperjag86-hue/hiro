@@ -9,7 +9,7 @@ WEB_DEV_PORT := 5180
 COMPOSE := docker compose
 
 .DEFAULT_GOAL := help
-.PHONY: help install up down restart build logs logs-api logs-web ps open \
+.PHONY: help install up down restart build logs logs-api logs-web logs-runs ps open dev-runs \
         test test-py test-web dev-api dev-web run samples clean clean-cache clean-runs
 
 help: ## Show this list
@@ -18,8 +18,8 @@ help: ## Show this list
 
 # --- Docker (web page + API) ---------------------------------------------------
 
-up: ## Build and start web + API in the background -> http://localhost:8080 (PORT=... to change)
-	PORT=$(PORT) $(COMPOSE) up --build -d
+up: ## Build and start web + API + run service in the background -> http://localhost:8080 (PORT=... to change)
+	PORT=$(PORT) $(COMPOSE) up --build -d --remove-orphans
 	@echo "Open http://localhost:$(PORT)"
 
 down: ## Stop and remove the containers
@@ -30,14 +30,17 @@ restart: down up ## Restart (rebuilds the images)
 build: ## Build the images without starting them
 	$(COMPOSE) build
 
-logs: ## Follow the logs of both containers
+logs: ## Follow the logs of all containers
 	$(COMPOSE) logs -f
 
-logs-api: ## Follow the API logs
-	$(COMPOSE) logs -f api
+logs-api: ## Follow the pipeline API logs
+	$(COMPOSE) logs -f hiro-pipeline
 
 logs-web: ## Follow the web (nginx) logs
-	$(COMPOSE) logs -f web
+	$(COMPOSE) logs -f hiro-web
+
+logs-runs: ## Follow the run service logs
+	$(COMPOSE) logs -f hiro-runs
 
 ps: ## Show the containers and their health
 	$(COMPOSE) ps
@@ -66,6 +69,9 @@ dev-web: ## Run the web page with hot reload on :5180 (needs `make dev-api`)
 	@echo "  API calls:  /api/* -> http://localhost:$(API_DEV_PORT) (start it with 'make dev-api')"
 	@echo ""
 	cd frontend && npm run dev -- --port $(WEB_DEV_PORT) --strictPort
+
+dev-runs: ## Run the run service locally on :8011 (reads with `make dev-api`; data in .runs-data/)
+	uv run python -m runs
 
 run: ## Run the pipeline on .data/ (CLI, writes .run/, uses .cache/)
 	uv run python main.py

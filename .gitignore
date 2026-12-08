@@ -1,6 +1,8 @@
 # Pipeline outputs (never commit)
 .run/
 .cache/
+# The run service's data when run locally (make dev-runs)
+.runs-data/
 
 # Invoices are never committed. Generate the dummy invoices with
 # `uv run python -m dummy_data`.

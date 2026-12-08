@@ -1,0 +1,59 @@
+"""The run service's settings. These are about where it runs, not how a PDF is
+read: reading is configured in hyperparams.py, as always."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, fields
+from pathlib import Path
+from typing import Any, Mapping
+
+
+@dataclass(frozen=True)
+class RunServiceSettings:
+    """Defaults are for running it locally next to `make dev-api`. In Docker every
+    value comes from an environment variable of the same name in upper case
+    (DATA_DIR, PUBLIC_URL, PIPELINE_URL, ...)."""
+
+    data_dir: Path = Path(".runs-data")  # runs.db and the PDFs (pdfs/<run id>.pdf)
+    host: str = "127.0.0.1"
+    port: int = 8011  # locally (make dev-runs); 8001 in Docker
+    # How browsers reach the web page; each run's link on Horizon's board starts with it.
+    public_url: str = "http://localhost:8080"
+    pipeline_url: str = "http://localhost:8010"  # the pipeline API (python main.py --serve)
+    pipeline_timeout: float = 600  # seconds per PDF (LLM calls can wait on rate limits)
+    horizon_url: str = ""  # Horizon's API, e.g. http://horizon:3000; empty: nothing is reported
+    horizon_api_key: str = ""  # HIRO's key from Horizon's Admin page
+    horizon_public_url: str = ""  # Horizon's board for the "← Horizon" link
+    inbox_token: str = ""  # the mail handler's token for POST /inbox; empty: /inbox is off
+    demo_mode: bool = False  # Horizon's demo controls (pause, reset) may reach this service
+    demo_control_token: str = ""
+    read_workers: int = 1  # PDFs read at the same time
+    poll_seconds: float = 2  # how often waiting runs and Horizon updates are checked
+    max_pdf_mb: float = 25  # the pipeline refuses more
+    retry_seconds: tuple[int, ...] = (5, 15, 30, 60)  # waits before resending to Horizon
+
+    @property
+    def horizon_configured(self) -> bool:
+        return bool(self.horizon_url and self.horizon_api_key)
+
+    def run_url(self, run_id: str) -> str:
+        """The link on the run's card in Horizon."""
+        return f"{self.public_url.rstrip('/')}/runs/{run_id}"
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str]) -> RunServiceSettings:
+        values: dict[str, Any] = {}
+        for f in fields(cls):
+            raw = env.get(f.name.upper())
+            if raw is None or raw == "":
+                continue
+            default = getattr(cls(), f.name)
+            if isinstance(default, bool):
+                values[f.name] = raw.strip().lower() == "true"
+            elif isinstance(default, Path):
+                values[f.name] = Path(raw)
+            elif isinstance(default, tuple):
+                values[f.name] = tuple(int(x) for x in raw.split(","))
+            else:
+                values[f.name] = type(default)(raw)
+        return cls(**values)

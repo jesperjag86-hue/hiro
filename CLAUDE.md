@@ -9,3 +9,4 @@
 - No module-level global values (constants, configs, styles, regex tables). Put them in a frozen dataclass with defaults and pass an instance in as an argument. hyperparams.py has one configuration: the class defaults.
 - `main.py` and `hyperparams.py` are shipped to other people: keep them minimal (graph wiring and config values only). Anything static goes into functions in the `pipeline` package.
 - Never commit `.env` (API keys). Add new keys to `.env.example` with an empty value.
+- `runs/` is the run service (HIRO inside Horizon): it keeps the runs and talks to Horizon. The pipeline stays stateless; never give `pipeline/` a database or files to write. Run-service settings are environment variables in `runs/settings.py`, not hyperparameters.

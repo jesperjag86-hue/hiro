@@ -3,6 +3,7 @@
 .data/
 .run/
 .cache/
+.runs-data/
 # Not needed at runtime
 .venv/
 .git/

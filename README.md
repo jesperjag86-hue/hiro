@@ -57,6 +57,30 @@ npm run test                                       # Vitest + Testing Library (A
 
 The page shows whatever keys the API returns in `values` and `steps`, so a new field in `InvoiceValues` appears without front-end changes. There is no login: for a cloud deployment, put the cloud's sign-in in front of the `web` container (e.g. Azure Container Apps authentication with Microsoft Entra ID).
 
+## Inside Horizon (HIRO)
+
+Horizon (the AI task board) runs this project as its invoice app, HIRO. Horizon holds no HIRO code: this project reads, keeps and shows its results, and Horizon only gets a card per result (status, one line of text and a link). Horizon builds the images from this folder and starts the same three containers as `make up` here:
+
+| Container | What it does |
+|---|---|
+| `hiro-pipeline` | `POST /invoices`: reads one PDF with the settings in `hyperparams.py`; stores nothing (read-only) |
+| `hiro-runs` | the run service (`runs/`, `python -m runs`): keeps the runs in its own SQLite database (`/data/runs.db`, PDFs in `/data/pdfs/`), takes PDFs from Horizon's mail handler (`POST /inbox`), reads each with `hiro-pipeline`, and reports each run to Horizon's board |
+| `hiro-web` | the web page and `frontend/nginx.conf`: `/api/runs` and `/api/info` go to `hiro-runs`, every other `/api/` to `hiro-pipeline` |
+
+**One PDF, one run, one link.** Each PDF is its own run, also when one mail brings several invoices. Its id (`hiro-20261208-1a2b3c4d`) is also the task id in Horizon, and the card links to `/runs/<run id>`:
+
+| Path | Page |
+|---|---|
+| `/runs/<id>` | One run: the values, problems and steps (`InvoiceDetails`, as on the upload page), the PDF, the mail it came from, links to the other invoices from the same mail, **Store the result** (Horizon moves the card to Completed) and **Read again** (the card goes back to Running; the PDF is read with the settings in `hyperparams.py` now) |
+| `/runs` | The latest runs |
+| `/` | The upload page, as before (nothing stored, nothing sent to Horizon) |
+
+There is no login: anyone who can reach the page can open runs and store results (in the cloud, put a company sign-in in front, as for the upload page). Horizon's demo mode changes nothing about reading: HIRO always uses the pipeline, so without `LLAMA_CLOUD_API_KEY` and `GEMINI_API_KEY` every invoice ends as "Could not read the PDF … Needs a manual check". Horizon's demo controls reach `hiro-runs` (`/demo/status`, `pause`, `resume`, `reset`) when `DEMO_MODE=true` and `DEMO_CONTROL_TOKEN` match.
+
+The run service's settings are environment variables, not hyperparameters (`runs/settings.py`: `PUBLIC_URL`, `PIPELINE_URL`, `HORIZON_URL`, `HORIZON_API_KEY`, `INBOX_TOKEN`, ...). Standalone (`make up` here) it has no Horizon and no mailbox, so `/runs` stays empty.
+
+Local development with hot reload: `make dev-api` (pipeline, :8010), `make dev-runs` (run service, :8011, data in `.runs-data/`) and `make dev-web` (page, :5180). Tests: `make test` (the run service has its own, `tests/test_runs.py`, with a fake pipeline and a fake Horizon).
+
 ## Run as a service (Docker)
 
 ```bash

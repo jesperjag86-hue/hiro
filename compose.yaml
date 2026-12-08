@@ -1,26 +1,53 @@
-# Invoice pipeline: web page + API, both with a read-only filesystem.
+# Invoice pipeline: web page, pipeline API and run service.
 #   make up      -> http://localhost:8080  (PORT=... to change)
 #   make down
+# Horizon (the AI task board) runs the same three containers as its HIRO app,
+# with the same names, so frontend/nginx.conf works in both.
 name: invoice-pipeline
 
 services:
-  api:
+  hiro-pipeline:
     build: .
     image: invoice-pipeline-api
     env_file: .env          # LLAMA_CLOUD_API_KEY, LLAMA_CLOUD_BASE_URL, GEMINI_API_KEY
     read_only: true         # requests read and write no files; nothing can be stored
     expose:
-      - "8000"              # reachable by the web container only
+      - "8000"              # reachable by the other containers only
     # healthcheck: defined in the Dockerfile (GET /health)
     restart: unless-stopped
 
-  web:
+  # Keeps the runs (runs/). Standalone it has no Horizon and no mailbox, so /runs
+  # stays empty; inside Horizon the mail handler hands it the invoices.
+  hiro-runs:
+    build: .
+    image: invoice-pipeline-api
+    entrypoint: ["python", "-m", "runs"]
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8001"
+      DATA_DIR: /data
+      PIPELINE_URL: http://hiro-pipeline:8000
+      PUBLIC_URL: http://localhost:${PORT:-8080}
+    read_only: true         # writes only to its volume
+    volumes: ["runs-data:/data"]
+    expose:
+      - "8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
+
+  hiro-web:
     build: ./frontend
     image: invoice-pipeline-web
     ports:
       - "${PORT:-8080}:8080"   # 8000 is used by another project on this machine
     depends_on:
-      api:
+      hiro-pipeline:
+        condition: service_healthy
+      hiro-runs:
         condition: service_healthy
     read_only: true
     tmpfs:
@@ -31,3 +58,6 @@ services:
       timeout: 5s
       retries: 3
     restart: unless-stopped
+
+volumes:
+  runs-data:

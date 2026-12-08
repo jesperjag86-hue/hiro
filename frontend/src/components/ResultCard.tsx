@@ -25,11 +25,11 @@ function useElapsed(item: QueueItem): number | null {
   return ((item.finishedAt ?? now) - item.startedAt) / 1000;
 }
 
-function StatusBadge({ text }: { text: string }) {
+export function StatusBadge({ text }: { text: string }) {
   return <span className={`badge badge-${text}`}>{text}</span>;
 }
 
-function StepsTable({ steps }: { steps: Record<string, StepReport> }) {
+export function StepsTable({ steps }: { steps: Record<string, StepReport> }) {
   const names = Object.keys(steps);
   return (
     <details className="steps">
@@ -69,6 +69,35 @@ function StepsTable({ steps }: { steps: Record<string, StepReport> }) {
   );
 }
 
+/** What the pipeline extracted: every value (whatever its key), the problems, the steps.
+ * Shared by the upload page and the run page (/runs/<id>). */
+export function InvoiceDetails({ result }: { result: InvoiceResponse }) {
+  return (
+    <>
+      <table className="values">
+        <tbody>
+          {Object.entries(result.invoice.values).map(([key, value]) => (
+            <tr key={key}>
+              <th scope="row">{label(key)}</th>
+              <td>{formatValue(value)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      {result.problems.length > 0 && (
+        <ul className="problems" aria-label="Problems">
+          {result.problems.map((problem) => (
+            <li key={problem}>{problem}</li>
+          ))}
+        </ul>
+      )}
+
+      <StepsTable steps={result.steps} />
+    </>
+  );
+}
+
 /** One uploaded file: waiting, running (with elapsed time), its result, or its error. */
 export function ResultCard({ item }: { item: QueueItem }) {
   const elapsed = useElapsed(item);
@@ -92,26 +121,7 @@ export function ResultCard({ item }: { item: QueueItem }) {
 
       {result && (
         <>
-          <table className="values">
-            <tbody>
-              {Object.entries(result.invoice.values).map(([key, value]) => (
-                <tr key={key}>
-                  <th scope="row">{label(key)}</th>
-                  <td>{formatValue(value)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-
-          {result.problems.length > 0 && (
-            <ul className="problems" aria-label="Problems">
-              {result.problems.map((problem) => (
-                <li key={problem}>{problem}</li>
-              ))}
-            </ul>
-          )}
-
-          <StepsTable steps={result.steps} />
+          <InvoiceDetails result={result} />
           {elapsed !== null && <p className="muted small">Done in {formatSeconds(elapsed)}</p>}
         </>
       )}
