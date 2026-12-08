@@ -14,14 +14,28 @@ const INFO = { app: "HIRO", horizon_url: "http://localhost:3000" };
 function run(overrides: Partial<Run> = {}): Run {
   return {
     id: ID,
+    task_short_id: "by6f",
     title: "nordlys_invoice_1.pdf",
     status: "READY",
     status_label: "Ready to store",
     source: { mail_id: "m7", from: "billing@nordlys.test", subject: "Three invoices", url: "http://mail.test/m7" },
     answer: invoiceResponse(),
-    result: "SEK 15,625.00. Ready to approve.",
+    result: { summary: "SEK 15,625.00. Ready to approve." },
     error: null,
     reads: 1,
+    history: [
+      {
+        number: 1,
+        started_at: "2026-12-08T09:00:02+00:00",
+        finished_at: "2026-12-08T09:00:20+00:00",
+        outcome: "ok",
+        settings_hash: "1a2b3c4d5e6f7a8b",
+        result: { summary: "SEK 15,625.00. Ready to approve." },
+        error: null,
+      },
+    ],
+    settings_hash: "1a2b3c4d5e6f7a8b",
+    pdf_sha256: "ab".repeat(32),
     pdf_url: `/api/runs/${ID}/pdf`,
     created_at: "2026-12-08T09:00:00+00:00",
     started_at: "2026-12-08T09:00:02+00:00",
@@ -53,6 +67,7 @@ describe("RunPage", () => {
     expect(within(card).getByText(/Received by mail from billing@nordlys.test/)).toHaveTextContent("Three invoices");
     expect(within(card).getByRole("link", { name: "Open the PDF" })).toHaveAttribute("href", `/api/runs/${ID}/pdf`);
     expect(await screen.findByRole("link", { name: "← Horizon" })).toHaveAttribute("href", "http://localhost:3000");
+    expect(within(card).getByRole("link", { name: "Card #by6f ↗" })).toHaveAttribute("href", "http://localhost:3000/t/by6f");
   });
 
   it("links the other invoices from the same mail, each to its own run", async () => {
@@ -81,7 +96,7 @@ describe("RunPage", () => {
     let reads = 0;
     const { api } = fakeService({
       [`GET /api/runs/${ID}`]: () =>
-        jsonResponse(reads === 0 ? run() : run({ reads: 2, result: "Read again: SEK 15,625.00. Ready to approve." })),
+        jsonResponse(reads === 0 ? run() : run({ reads: 2, result: { summary: "Read again: SEK 15,625.00. Ready to approve." } })),
       [`POST /api/runs/${ID}/read-again`]: () => {
         reads += 1;
         return jsonResponse(run({ status: "STAGED", status_label: "Waiting", reads: 1 }));
@@ -102,6 +117,32 @@ describe("RunPage", () => {
     expect(screen.getByRole("button", { name: "Mark as handled" })).toBeInTheDocument();
   });
 
+  it("shows every read, newest first, with the settings that made it", async () => {
+    const first = run().history[0];
+    const second = { ...first, number: 2, settings_hash: "ffff0000ffff0000", result: { summary: "Read with new settings." } };
+    const { api } = fakeService({ [`GET /api/runs/${ID}`]: run({ reads: 2, history: [first, second] }) });
+    render(<RunPage id={ID} api={api} />);
+    const reads = await screen.findByRole("region", { name: "Reads" });
+    const rows = within(reads).getAllByRole("row").slice(1);
+    expect(rows.map((r) => r.textContent)).toEqual([
+      expect.stringContaining("ffff0000ffff0000Read with new settings."),
+      expect.stringContaining("1a2b3c4d5e6f7a8bSEK 15,625.00. Ready to approve."),
+    ]);
+    expect(within(reads).getByText(/PDF fingerprint/)).toHaveTextContent("abababababababab");
+  });
+
+  it("links the other runs of the same PDF", async () => {
+    const sha = "ab".repeat(32);
+    const { api } = fakeService({
+      [`GET /api/runs/${ID}`]: run(),
+      [`GET /api/runs?pdf=${sha}`]: { runs: [run(), run({ id: "hiro-old", title: "resent.pdf" })] },
+    });
+    render(<RunPage id={ID} api={api} />);
+    const section = await screen.findByRole("region", { name: "The same PDF in other runs" });
+    expect(within(section).getByRole("link", { name: "resent.pdf" })).toHaveAttribute("href", "/runs/hiro-old");
+    expect(within(section).getAllByRole("link")).toHaveLength(1); // not itself
+  });
+
   it("says when there is no such run", async () => {
     const { api } = fakeService({});
     render(<RunPage id="nope" api={api} />);
@@ -111,10 +152,14 @@ describe("RunPage", () => {
 
 describe("RunsPage", () => {
   it("lists the latest runs, each linking to its own page", async () => {
-    const { api } = fakeService({ "GET /api/runs": { runs: [run(), run({ id: "hiro-b", title: "b.pdf" })] } });
+    const { api } = fakeService({
+      "GET /api/info": INFO,
+      "GET /api/runs": { runs: [run(), run({ id: "hiro-b", title: "b.pdf", task_short_id: null })] },
+    });
     render(<RunsPage api={api} />);
     const table = await screen.findByRole("table", { name: "Runs" });
     expect(within(table).getByRole("link", { name: "b.pdf" })).toHaveAttribute("href", "/runs/hiro-b");
+    expect(await within(table).findByRole("link", { name: "#by6f" })).toHaveAttribute("href", "http://localhost:3000/t/by6f");
     expect(within(table).getAllByText("Three invoices")).toHaveLength(2);
   });
 

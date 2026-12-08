@@ -64,7 +64,8 @@ Horizon (the AI task board) runs this project as its invoice app, HIRO. Horizon 
 | Container | What it does |
 |---|---|
 | `hiro-pipeline` | `POST /invoices`: reads one PDF with the settings in `hyperparams.py`; stores nothing (read-only) |
-| `hiro-runs` | the run service (`runs/`, `python -m runs`): keeps the runs in its own SQLite database (`/data/runs.db`, PDFs in `/data/pdfs/`), takes PDFs from Horizon's mail handler (`POST /inbox`), reads each with `hiro-pipeline`, and reports each run to Horizon's board |
+| `hiro-runs` | the run service (`runs/`, `python -m runs`): takes PDFs from Horizon's mail handler (`POST /inbox`), reads each with `hiro-pipeline`, keeps everything in `hiro-db`, and reports each run to Horizon's board. Stores nothing itself (read-only) |
+| `hiro-db` | HIRO's database (PostgreSQL): every PDF, run and read (see *HIRO's database* below) |
 | `hiro-web` | the web page and `frontend/nginx.conf`: `/api/runs` and `/api/info` go to `hiro-runs`, every other `/api/` to `hiro-pipeline` |
 
 **One PDF, one run, one link.** Each PDF is its own run, also when one mail brings several invoices. Its id (`hiro-20261208-1a2b3c4d`) is also the task id in Horizon, and the card links to `/runs/<run id>`:
@@ -77,9 +78,76 @@ Horizon (the AI task board) runs this project as its invoice app, HIRO. Horizon 
 
 There is no login: anyone who can reach the page can open runs and store results (in the cloud, put a company sign-in in front, as for the upload page). Horizon's demo mode changes nothing about reading: HIRO always uses the pipeline, so without `LLAMA_CLOUD_API_KEY` and `GEMINI_API_KEY` every invoice ends as "Could not read the PDF … Needs a manual check". Horizon's demo controls reach `hiro-runs` (`/demo/status`, `pause`, `resume`, `reset`) when `DEMO_MODE=true` and `DEMO_CONTROL_TOKEN` match.
 
-The run service's settings are environment variables, not hyperparameters (`runs/settings.py`: `PUBLIC_URL`, `PIPELINE_URL`, `HORIZON_URL`, `HORIZON_API_KEY`, `INBOX_TOKEN`, ...). Standalone (`make up` here) it has no Horizon and no mailbox, so `/runs` stays empty.
+The run service's settings are environment variables, not hyperparameters (`runs/settings.py`: `DATABASE_URL`, `PUBLIC_URL`, `PIPELINE_URL`, `HORIZON_URL`, `HORIZON_API_KEY`, `INBOX_TOKEN`, ...). Standalone (`make up` here) it has no Horizon and no mailbox, so `/runs` stays empty.
 
-Local development with hot reload: `make dev-api` (pipeline, :8010), `make dev-runs` (run service, :8011, data in `.runs-data/`) and `make dev-web` (page, :5180). Tests: `make test` (the run service has its own, `tests/test_runs.py`, with a fake pipeline and a fake Horizon).
+Local development with hot reload: `make dev-api` (pipeline, :8010), `make dev-runs` (run service, :8011, a SQLite database in `.runs-data/`) and `make dev-web` (page, :5180). Tests: `make test` (the run service has its own, `tests/test_runs.py`, with a fake pipeline and a fake Horizon).
+
+## HIRO's database
+
+Everything HIRO does is kept in one database (`runs/store.py`), so the result of every read of every PDF can be found afterwards. Nothing is overwritten: **Read again** adds a read.
+
+| Table | One row per | Holds |
+|---|---|---|
+| `documents` | distinct PDF | its SHA-256 (`sha256`: the same PDF, the same value), first file name, size, the PDF itself |
+| `runs` | PDF received from the mailbox | its id (also the task id in Horizon and the link `/runs/<id>`), `task_short_id`: the number on its card in Horizon (`#by6f`; the card is at Horizon's `/t/by6f`), the PDF's `document_sha256`, the mail (`mail_id`, `source`: from, subject), status (`STAGED` → `RUNNING` → `READY` → `STORED`), when it was received and stored |
+| `reads` | time the PDF was read | `number` (1, 2, … for Read again), start and end, `outcome` (`ok`, `partial`, `failed`), `settings` (hyperparams.py as used) and `settings_hash`, `answer` (the pipeline's whole answer: values, problems, steps), `result` (JSON, below), the error |
+| `outbox` | update for Horizon | sent in order, retried while Horizon is down |
+| `schema_version` | — | which migrations this database has had (see below) |
+| `run_results` (view) | finished read | the invoice's values as columns (`invoice_date`, `due_date`, `currency`, `net`, `vat`, `total`) next to the run, the mail and the settings; `summary` (text) and `result` (JSON); `latest` marks each run's latest read |
+
+`result` (in `reads`, and the latest one in `runs`) is JSON (`jsonb` in PostgreSQL):
+
+```json
+{"summary": "DKK 22,759.63, due 2026-12-05. Ready to approve.",
+ "outcome": "ok",
+ "values": {"invoice_date": "2026-11-21", "due_date": "2026-12-05", "currency": "DKK",
+            "net": 18207.7, "vat": 4551.93, "total": 22759.63},
+ "problems": [], "error": null}
+```
+
+`summary` is the line on Horizon's card; `values` are whatever `InvoiceValues` holds, so a new field appears here without a database change.
+
+The pipeline puts the settings in every answer (`settings`: `hash` and `params`, `pipeline/server.py`), so each read records exactly which hyperparameters produced it.
+
+**Looking things up** (inside Horizon: `make hiro-db` there, or any PostgreSQL client on `localhost:5433`, user `hiro`, database `hiro`, password `HIRO_DB_PASSWORD` in Horizon's `deploy/docker/.env`):
+
+```sql
+-- every result, newest first
+SELECT run_id, file_name, read_number, finished_at, invoice_date, due_date, currency, total, outcome
+FROM run_results ORDER BY finished_at DESC;
+
+-- the run behind a card on Horizon's board (#by6f)
+SELECT * FROM run_results WHERE task_short_id = 'by6f';
+
+-- every run and read of one PDF (its fingerprint is on the run page)
+SELECT * FROM run_results WHERE pdf_sha256 = '<sha256>' ORDER BY finished_at;
+
+-- inside the JSON result (PostgreSQL)
+SELECT run_id, result->>'summary', result->'values'->>'total', result->'problems' FROM reads;
+
+-- what changed when the settings changed
+SELECT settings_hash, COUNT(*), AVG(total) FROM run_results GROUP BY settings_hash;
+
+-- the full answer of one read, and the PDF
+SELECT answer FROM reads WHERE run_id = 'hiro-20261208-1a2b3c4d' AND number = 1;
+SELECT content FROM documents WHERE sha256 = '<sha256>';
+```
+
+The web page shows the same per run: every read with its settings hash and result, and the other runs of the same PDF. The API: `GET /api/runs?pdf=<sha256>`.
+
+HIRO stores the card number from Horizon's answer whenever it creates or updates the card; runs made before that get it from Horizon when the service starts. A column added in a newer version (like this one) is added to an existing database on start, keeping its data.
+
+**Where it runs:** PostgreSQL in Docker (`hiro-db`, data in the `hiro-db-data` volume) and on Azure; SQLite for the tests and `make dev-runs` (the same code, SQLAlchemy). `DATABASE_URL` decides. The tables are created on start when missing and never dropped; new nullable columns are added to an existing database. Other changes to existing tables are migrations: numbered steps in `migrations()` in `runs/store.py`, each run once per database (`schema_version`) on start; a new database starts at the latest version. Migration 1 turned `result` from a line of text into JSON (`{"summary": …}`). The tests run on SQLite; `TEST_DATABASE_URL=postgresql://…/hiro_test uv run pytest tests/test_runs.py` also runs them on PostgreSQL (it empties that database: never point it at real data).
+
+### On Azure
+
+| Part | Azure service |
+|---|---|
+| `hiro-db` | **Azure Database for PostgreSQL – Flexible Server** (a small Burstable tier is enough to start), database `hiro`. Backups are automatic (point-in-time restore, 7 days by default, up to 35); turn on geo-redundant backup if the results must survive a region outage. Reach it privately (VNet integration or a private endpoint), not from the internet |
+| `hiro-runs` | **Azure Container Apps**, one replica, with `DATABASE_URL=postgresql://<user>:<password>@<server>.postgres.database.azure.com:5432/hiro?sslmode=require` as a secret (or from Key Vault). No volume: everything is in the database, so it can be restarted or redeployed freely |
+| `hiro-pipeline`, `hiro-web` | Azure Container Apps; the pipeline's keys as secrets |
+
+Afterwards the results are in that database: connect with `psql`, Azure Data Studio, pgAdmin or a BI tool (Power BI has a PostgreSQL connector) and query `run_results` as above. Use a separate read-only database user for that, not the service's own.
 
 ## Run as a service (Docker)
 

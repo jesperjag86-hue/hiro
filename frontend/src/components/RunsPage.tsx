@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ApiError, defaultApiOptions, type ApiOptions } from "../api";
 import { formatWhen } from "../format";
-import { getInfo, listRuns, runPath, type Run } from "../runs";
+import { cardUrl, getInfo, listRuns, runPath, type Run } from "../runs";
 import { BrandBar } from "./BrandBar";
 import { RunStatusBadge } from "./RunPage";
 
@@ -14,7 +14,7 @@ export function RunsPage({ api: apiProp, brand = "Howden" }: { api?: ApiOptions;
 
   useEffect(() => {
     let active = true;
-    listRuns(undefined, api).then(
+    listRuns({}, api).then(
       (found) => active && setRuns(found),
       (e: unknown) => active && setError(e instanceof ApiError ? e.message : "Something went wrong."),
     );
@@ -45,6 +45,7 @@ export function RunsPage({ api: apiProp, brand = "Howden" }: { api?: ApiOptions;
           <table className="values runs" aria-label="Runs">
             <thead>
               <tr>
+                <th>Card</th>
                 <th>File</th>
                 <th>Status</th>
                 <th>Received</th>
@@ -54,6 +55,17 @@ export function RunsPage({ api: apiProp, brand = "Howden" }: { api?: ApiOptions;
             <tbody>
               {runs.map((run) => (
                 <tr key={run.id}>
+                  <td>
+                    {run.task_short_id ? (
+                      cardUrl(run, horizonUrl) ? (
+                        <a href={cardUrl(run, horizonUrl)!}>#{run.task_short_id}</a>
+                      ) : (
+                        `#${run.task_short_id}`
+                      )
+                    ) : (
+                      "—"
+                    )}
+                  </td>
                   <td>
                     <a href={runPath(run.id)}>{run.title}</a>
                   </td>

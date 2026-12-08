@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, defaultApiOptions, type ApiOptions } from "../api";
 import { formatWhen } from "../format";
-import { getInfo, getRun, listRuns, readAgain, runPath, storeRun, type Run } from "../runs";
+import { cardUrl, getInfo, getRun, listRuns, readAgain, runPath, storeRun, type Run } from "../runs";
 import { BrandBar } from "./BrandBar";
 import { InvoiceDetails } from "./ResultCard";
 
@@ -22,6 +22,7 @@ export function RunPage({ id, api: apiProp, brand = "Howden", pollMs = 3000 }: R
   const [horizonUrl, setHorizonUrl] = useState<string | null>(null);
   const [run, setRun] = useState<Run | null>(null);
   const [sameMail, setSameMail] = useState<Run[]>([]);
+  const [samePdf, setSamePdf] = useState<Run[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -50,7 +51,7 @@ export function RunPage({ id, api: apiProp, brand = "Howden", pollMs = 3000 }: R
   useEffect(() => {
     if (!mailId) return;
     let active = true;
-    listRuns(mailId, api).then(
+    listRuns({ mail: mailId }, api).then(
       (runs) => active && setSameMail(runs.filter((r) => r.id !== id)),
       () => undefined, // only a convenience
     );
@@ -58,6 +59,20 @@ export function RunPage({ id, api: apiProp, brand = "Howden", pollMs = 3000 }: R
       active = false;
     };
   }, [mailId, id, api]);
+
+  // The same PDF can arrive again (another mail): its other runs.
+  const pdfSha = run?.pdf_sha256;
+  useEffect(() => {
+    if (!pdfSha) return;
+    let active = true;
+    listRuns({ pdf: pdfSha }, api).then(
+      (runs) => active && setSamePdf(runs.filter((r) => r.id !== id)),
+      () => undefined,
+    );
+    return () => {
+      active = false;
+    };
+  }, [pdfSha, id, api]);
 
   async function act(action: (id: string, api: ApiOptions) => Promise<Run>) {
     if (!run) return;
@@ -96,6 +111,16 @@ export function RunPage({ id, api: apiProp, brand = "Howden", pollMs = 3000 }: R
               <RunStatusBadge run={run} />
             </header>
             <p className="muted small">
+              {run.task_short_id && (
+                <>
+                  {cardUrl(run, horizonUrl) ? (
+                    <a href={cardUrl(run, horizonUrl)!}>Card #{run.task_short_id} ↗</a>
+                  ) : (
+                    <>Card #{run.task_short_id}</>
+                  )}
+                  {" · "}
+                </>
+              )}
               Run <code>{run.id}</code> · received {formatWhen(run.created_at)}
               {run.reads > 1 && <> · read {run.reads} times</>} ·{" "}
               <a href={run.pdf_url} target="_blank" rel="noreferrer">
@@ -128,7 +153,7 @@ export function RunPage({ id, api: apiProp, brand = "Howden", pollMs = 3000 }: R
                 Could not read the PDF: {run.error}. Needs a manual check.
               </p>
             )}
-            {!reading && !run.error && run.result && <p className="run-result">{run.result}</p>}
+            {!reading && !run.error && run.result && <p className="run-result">{run.result.summary}</p>}
 
             {!reading && run.answer && <InvoiceDetails result={run.answer} />}
 
@@ -151,6 +176,52 @@ export function RunPage({ id, api: apiProp, brand = "Howden", pollMs = 3000 }: R
               )}
             </div>
           </article>
+        )}
+
+        {run && run.history.length > 0 && (
+          <section className="card same-mail" aria-label="Reads">
+            <h2>Reads ({run.history.length})</h2>
+            <table className="values reads">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Read</th>
+                  <th>Settings</th>
+                  <th>Result</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...run.history].reverse().map((read) => (
+                  <tr key={read.number}>
+                    <td>{read.number}</td>
+                    <td>{read.finished_at ? formatWhen(read.finished_at) : "reading…"}</td>
+                    <td>
+                      <code>{read.settings_hash ?? "—"}</code>
+                    </td>
+                    <td className={read.error ? "error-text" : undefined}>{read.error ?? read.result?.summary ?? "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="muted small">
+              PDF fingerprint (SHA-256) <code>{run.pdf_sha256.slice(0, 16)}…</code> · settings: a hash of
+              hyperparams.py, the same settings give the same hash.
+            </p>
+          </section>
+        )}
+
+        {samePdf.length > 0 && (
+          <section className="card same-mail" aria-label="The same PDF in other runs">
+            <h2>The same PDF in other runs ({samePdf.length})</h2>
+            <ul>
+              {samePdf.map((other) => (
+                <li key={other.id}>
+                  <a href={runPath(other.id)}>{other.title}</a> · {formatWhen(other.created_at)}{" "}
+                  <RunStatusBadge run={other} />
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
 
         {sameMail.length > 0 && (

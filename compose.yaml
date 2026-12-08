@@ -1,4 +1,4 @@
-# Invoice pipeline: web page, pipeline API and run service.
+# Invoice pipeline: web page, pipeline API, run service and its database.
 #   make up      -> http://localhost:8080  (PORT=... to change)
 #   make down
 # Horizon (the AI task board) runs the same three containers as its HIRO app,
@@ -16,8 +16,24 @@ services:
     # healthcheck: defined in the Dockerfile (GET /health)
     restart: unless-stopped
 
-  # Keeps the runs (runs/). Standalone it has no Horizon and no mailbox, so /runs
-  # stays empty; inside Horizon the mail handler hands it the invoices.
+  # HIRO's database (runs/store.py): the PDFs, runs and every read. On Azure:
+  # Azure Database for PostgreSQL, with DATABASE_URL pointing at it.
+  hiro-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: hiro
+      POSTGRES_USER: hiro
+      POSTGRES_PASSWORD: ${HIRO_DB_PASSWORD:-hiro}   # from .env; set your own
+    volumes: ["hiro-db-data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "hiro", "-d", "hiro"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  # Keeps the runs (runs/), in hiro-db. Standalone it has no Horizon and no mailbox,
+  # so /runs stays empty; inside Horizon the mail handler hands it the invoices.
   hiro-runs:
     build: .
     image: invoice-pipeline-api
@@ -25,13 +41,14 @@ services:
     environment:
       HOST: 0.0.0.0
       PORT: "8001"
-      DATA_DIR: /data
+      DATABASE_URL: postgresql://hiro:${HIRO_DB_PASSWORD:-hiro}@hiro-db:5432/hiro
       PIPELINE_URL: http://hiro-pipeline:8000
       PUBLIC_URL: http://localhost:${PORT:-8080}
-    read_only: true         # writes only to its volume
-    volumes: ["runs-data:/data"]
+    read_only: true         # stores nothing itself: everything is in hiro-db
     depends_on:
       hiro-pipeline:
+        condition: service_healthy
+      hiro-db:
         condition: service_healthy
     expose:
       - "8001"
@@ -65,4 +82,4 @@ services:
     restart: unless-stopped
 
 volumes:
-  runs-data:
+  hiro-db-data:

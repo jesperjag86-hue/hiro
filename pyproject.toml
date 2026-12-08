@@ -8,9 +8,11 @@ dependencies = [
     "google-genai>=3.7.0",
     "langgraph>=1.2.25",
     "llama-cloud-services>=0.6.94",
+    "psycopg[binary]>=3.2",
     "pydantic>=2.14.4",
     "pymupdf>=2.2",
     "python-dotenv>=1.2.4",
+    "sqlalchemy>=2.0",
     "uvicorn[standard]>=0.56.0",
 ]
 

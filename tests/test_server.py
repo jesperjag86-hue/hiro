@@ -47,6 +47,9 @@ def test_upload_returns_result_and_stores_nothing(client, repo_root, sample_data
     assert (inv["net"], inv["vat"], inv["total"]) == (55460.0, 13865.0, 69325.0)
     assert {s["status"] for s in body["steps"].values()} == {"ok"}
     assert all("cache_path" not in s for s in body["steps"].values())
+    # The answer says which settings made it: the same settings, the same hash.
+    assert body["settings"]["params"]["dates"]["provider"] == "gemini" and len(body["settings"]["hash"]) == 16
+    assert upload(c, sample_data / "acme_ab" / "invoice_2026_001.pdf").json()["settings"] == body["settings"]
     assert files_under(cwd) == before  # no run folder, no cache, no copy of the PDF
 
 
@@ -141,7 +144,7 @@ def test_response_is_documented_and_file_name_decoded(client, sample_data):
     schema = c.get("/openapi.json").json()
     response = schema["paths"]["/invoices"]["post"]["responses"]["200"]["content"]["application/json"]["schema"]
     assert response == {"$ref": "#/components/schemas/InvoiceResponse"}
-    assert {"status", "invoice", "steps", "problems"} <= set(schema["components"]["schemas"]["InvoiceResponse"]["properties"])
+    assert {"status", "invoice", "steps", "problems", "settings"} <= set(schema["components"]["schemas"]["InvoiceResponse"]["properties"])
 
     from urllib.parse import quote
     pdf = (sample_data / "acme_ab" / "invoice_2026_001.pdf").read_bytes()

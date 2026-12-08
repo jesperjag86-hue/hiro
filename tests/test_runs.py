@@ -4,6 +4,7 @@ no API is called, nothing leaves the test."""
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -11,12 +12,14 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 from runs.horizon import HttpAnswer
 from runs.multipart import parse_form
 from runs.reading import PipelineClient, PipelineDown, ReadFailed, result_line
 from runs.service import create_service
 from runs.settings import RunServiceSettings
+from runs.store import RunStore
 
 PDF = b"%PDF-1.4 test invoice"
 
@@ -48,18 +51,24 @@ class FakePipeline:
 
 
 class FakeHorizon:
-    """Records the updates; set `down` to make it unreachable."""
+    """Records the updates and answers like Horizon, with the card (and its number,
+    shortId); set `down` to make it unreachable."""
 
     def __init__(self):
         self.calls: list[tuple[str, str, dict]] = []
         self.down = False
+        self.cards: dict[str, str] = {}  # externalId -> shortId
 
     def __call__(self, method, url, body, api_key):
         if self.down:
             raise ConnectionError("Horizon is down")
         assert api_key == "hz_hiro"
         self.calls.append((method, url, body))
-        return HttpAnswer(201 if method == "POST" else 200, "{}")
+        external_id = body.get("externalId") or url.rsplit("/", 1)[-1]
+        if method == "GET" and external_id not in self.cards:
+            return HttpAnswer(404, '{"error": "Task not found"}')
+        short = self.cards.setdefault(external_id, f"c{len(self.cards) + 1:03d}")
+        return HttpAnswer(201 if method == "POST" else 200, json.dumps({"externalId": external_id, "shortId": short}))
 
     def updates(self, run_id):
         return [c[2] for c in self.calls if c[1].endswith(f"/api/v1/tasks/{run_id}")]
@@ -67,7 +76,7 @@ class FakeHorizon:
 
 def settings(tmp_path: Path, **kw) -> RunServiceSettings:
     values = dict(
-        data_dir=tmp_path / "data",
+        database_url=f"sqlite:///{tmp_path}/data/runs.db",
         public_url="http://hiro.test",
         horizon_url="http://horizon.test",
         horizon_api_key="hz_hiro",
@@ -170,12 +179,12 @@ def test_read_again_reads_the_pdf_with_the_settings_now_and_updates_the_card(tmp
         api.state.worker.run_once(wait=True)
         run_id = client.get("/api/runs").json()["runs"][0]["id"]
         first = client.get(f"/api/runs/{run_id}").json()
-        assert first["result"] == "Total unknown, due 2026-12-20. amounts: no total found. Needs a manual check."
+        assert first["result"]["summary"] == "Total unknown, due 2026-12-20. amounts: no total found. Needs a manual check."
 
         assert client.post(f"/api/runs/{run_id}/read-again").json()["status"] == "STAGED"
         api.state.worker.run_once(wait=True)
         again = client.get(f"/api/runs/{run_id}").json()
-        assert again["reads"] == 2 and again["result"] == "DKK 1,250.00, due 2026-12-20. Ready to approve."
+        assert again["reads"] == 2 and again["result"]["summary"] == "DKK 1,250.00, due 2026-12-20. Ready to approve."
     statuses = [u.get("status") for u in horizon.updates(run_id)]
     assert statuses == ["RUNNING", "READY", "RUNNING", "READY"]  # the card goes back to Running, then Ready
 
@@ -249,7 +258,8 @@ def test_horizons_demo_controls(hiro, tmp_path):
     assert pipeline.read_names == ["a.pdf"]
     assert client.post("/demo/reset", headers=demo).json()["open"] == 0
     assert client.get("/api/runs").json() == {"runs": []}
-    assert list((tmp_path / "data" / "pdfs").iterdir()) == []
+    with state.store.engine.connect() as c:  # the PDFs are gone too
+        assert c.execute(text("SELECT COUNT(*) FROM documents")).scalar() == 0
 
     off = create_service(settings(tmp_path / "off", demo_mode=False), read=FakePipeline(), send=FakeHorizon(),
                          start_worker=False)
@@ -299,6 +309,216 @@ def test_while_the_pipeline_cannot_be_reached_the_run_waits_and_is_tried_again(h
     assert [u.get("status") for u in horizon.updates(r["id"])] == ["RUNNING", "RUNNING", "READY"]
 
 
+def with_settings(a, settings_hash):
+    return {**a, "settings": {"hash": settings_hash, "params": {"dates": {"model": settings_hash}}}}
+
+
+def test_every_read_is_kept_with_the_settings_that_made_it(tmp_path):
+    pipeline = FakePipeline(with_settings(answer("partial", ["amounts: no total found"], total=None), "aaaa"),
+                            with_settings(answer(), "bbbb"))
+    api = create_service(settings(tmp_path), read=pipeline, send=FakeHorizon(), start_worker=False)
+    with TestClient(api) as client:
+        deliver(client, [("a.pdf", PDF)])
+        api.state.worker.run_once(wait=True)
+        run_id = client.get("/api/runs").json()["runs"][0]["id"]
+        client.post(f"/api/runs/{run_id}/read-again")
+        api.state.worker.run_once(wait=True)
+
+        r = client.get(f"/api/runs/{run_id}").json()
+        assert [(h["number"], h["outcome"], h["settings_hash"]) for h in r["history"]] == [(1, "partial", "aaaa"), (2, "ok", "bbbb")]
+        assert r["history"][0]["result"]["summary"].startswith("Total unknown")
+        assert r["history"][1]["result"]["summary"].startswith("DKK 1,250.00")
+        assert r["reads"] == 2 and r["settings_hash"] == "bbbb"
+        assert r["answer"]["invoice"]["values"]["total"] == 1250.0 and "settings" not in r["answer"]  # the latest
+        with api.state.store.engine.connect() as c:  # the settings are stored with each read
+            rows = c.execute(text("SELECT number, settings FROM reads ORDER BY number")).all()
+        assert [(n, s if isinstance(s, dict) else json.loads(s)) for n, s in rows] == [
+            (1, {"dates": {"model": "aaaa"}}), (2, {"dates": {"model": "bbbb"}})]
+
+
+def test_the_same_pdf_is_stored_once_and_all_its_runs_are_found(hiro):
+    client, state, *_ = hiro
+    deliver(client, [("a.pdf", PDF)], note=mail("m1"))
+    deliver(client, [("again.pdf", PDF)], note=mail("m2"))  # the same PDF in another mail
+    deliver(client, [("other.pdf", b"%PDF-other")], note=mail("m3"))
+    state.worker.run_once(wait=True)
+    runs = client.get("/api/runs").json()["runs"]
+    sha = next(r["pdf_sha256"] for r in runs if r["title"] == "a.pdf")
+    same = client.get(f"/api/runs?pdf={sha}").json()["runs"]
+    assert sorted(r["title"] for r in same) == ["a.pdf", "again.pdf"]
+    with state.store.engine.connect() as c:
+        assert c.execute(text("SELECT COUNT(*) FROM documents")).scalar() == 2
+    assert client.get(same[0]["pdf_url"]).content == PDF
+
+
+def test_run_results_has_a_row_per_read_with_the_values_as_columns(hiro):
+    client, state, *_ = hiro
+    deliver(client, [("a.pdf", PDF)])
+    state.worker.run_once(wait=True)
+    run_id = client.get("/api/runs").json()["runs"][0]["id"]
+    client.post(f"/api/runs/{run_id}/read-again")
+    state.worker.run_once(wait=True)
+    client.post(f"/api/runs/{run_id}/store")
+    with state.store.engine.connect() as c:
+        rows = c.execute(text(
+            "SELECT run_id, file_name, read_number, invoice_date, due_date, currency, net, vat, total, "
+            "outcome, run_status, latest, mail_subject FROM run_results ORDER BY read_number")).all()
+    assert [tuple(r) for r in rows] == [
+        (run_id, "a.pdf", 1, "2026-11-20", "2026-12-20", "DKK", 1000.0, 250.0, 1250.0, "ok", "STORED", 0, "Three invoices"),
+        (run_id, "a.pdf", 2, "2026-11-20", "2026-12-20", "DKK", 1000.0, 250.0, 1250.0, "ok", "STORED", 1, "Three invoices"),
+    ]
+
+
+def test_the_runs_survive_a_restart_of_the_service(tmp_path):
+    first = create_service(settings(tmp_path), read=FakePipeline(), send=FakeHorizon(), start_worker=False)
+    with TestClient(first) as client:
+        deliver(client, [("a.pdf", PDF)])
+        first.state.worker.run_once(wait=True)
+    again = create_service(settings(tmp_path), read=FakePipeline(), send=FakeHorizon(), start_worker=False)
+    with TestClient(again) as client:
+        (r,) = client.get("/api/runs").json()["runs"]
+        assert r["status"] == "READY" and r["reads"] == 1 and client.get(r["pdf_url"]).content == PDF
+
+
+@pytest.mark.skipif(not os.environ.get("TEST_DATABASE_URL"), reason="set TEST_DATABASE_URL to a PostgreSQL database")
+def test_postgresql(tmp_path):
+    """The same flow on PostgreSQL (e.g. TEST_DATABASE_URL=postgresql://hiro:...@localhost:5433/hiro_test).
+    Empties the database first: never point it at real data."""
+    url = os.environ["TEST_DATABASE_URL"]
+    RunStore(url).reset()
+    api = create_service(settings(tmp_path, database_url=url), read=FakePipeline(with_settings(answer(), "cccc")),
+                         send=FakeHorizon(), start_worker=False)
+    with TestClient(api) as client:
+        deliver(client, [("a.pdf", PDF)])
+        api.state.worker.run_once(wait=True)
+        r = client.get("/api/runs").json()["runs"][0]
+        client.post(f"/api/runs/{r['id']}/read-again")
+        api.state.worker.run_once(wait=True)
+        assert client.get(f"/api/runs/{r['id']}").json()["settings_hash"] == "cccc"
+        assert client.get(r["pdf_url"]).content == PDF
+        with api.state.store.engine.connect() as c:
+            row = c.execute(text("SELECT total, currency, latest FROM run_results WHERE read_number = 2")).one()
+        assert (float(row.total), row.currency, row.latest) == (1250.0, "DKK", True)
+    RunStore(url).reset()
+
+
+def test_each_run_knows_the_number_of_its_card_in_horizon(hiro):
+    client, state, horizon, _ = hiro
+    deliver(client, [("a.pdf", PDF)])
+    deliver(client, [("b.pdf", PDF)])
+    state.worker.run_once(wait=True)
+    runs = {r["title"]: r for r in client.get("/api/runs").json()["runs"]}
+    assert {t: r["task_short_id"] for t, r in runs.items()} == {
+        t: horizon.cards[r["id"]] for t, r in runs.items()}  # the number Horizon shows on the card
+    with state.store.engine.connect() as c:
+        row = c.execute(text("SELECT task_short_id, file_name FROM run_results WHERE run_id = :id"),
+                        {"id": runs["a.pdf"]["id"]}).one()
+    assert row == (horizon.cards[runs["a.pdf"]["id"]], "a.pdf")
+
+
+def test_card_numbers_of_older_runs_are_asked_from_horizon(hiro):
+    client, state, horizon, _ = hiro
+    deliver(client, [("a.pdf", PDF)])
+    deliver(client, [("gone.pdf", PDF)])
+    state.worker.run_once(wait=True)
+    a, gone = sorted(client.get("/api/runs").json()["runs"], key=lambda r: r["title"])
+    with state.store.engine.begin() as c:  # as if made before HIRO stored the numbers
+        c.execute(text("UPDATE runs SET task_short_id = NULL"))
+    del horizon.cards[gone["id"]]  # this card no longer exists in Horizon
+    assert state.horizon.fill_in_card_numbers() == 1
+    assert client.get(f"/api/runs/{a['id']}").json()["task_short_id"] == horizon.cards[a["id"]]
+    assert client.get(f"/api/runs/{gone['id']}").json()["task_short_id"] is None
+    assert horizon.calls[-1][0] == "GET"
+
+
+def test_an_older_database_gets_the_new_columns_and_keeps_its_data(tmp_path):
+    url = f"sqlite:///{tmp_path}/old.db"
+    store = RunStore(url)
+    store.add("a.pdf", PDF, mail())
+    with store.engine.begin() as c:  # the database as an older version of HIRO left it
+        c.execute(text("DROP VIEW run_results"))
+        c.execute(text("DROP INDEX ix_runs_task_short_id"))
+        c.execute(text("ALTER TABLE runs DROP COLUMN task_short_id"))
+    newer = RunStore(url)
+    (run,) = newer.latest()
+    assert run.title == "a.pdf" and run.task_short_id is None
+    newer.set_task_short_id(run.id, "by6f")
+    assert newer.get(run.id).task_short_id == "by6f"
+
+
+def test_the_result_is_json_with_the_summary_values_and_problems(tmp_path):
+    pipeline = FakePipeline(answer("partial", ["amounts: no total found"], total=None))
+    api = create_service(settings(tmp_path), read=pipeline, send=FakeHorizon(), start_worker=False)
+    with TestClient(api) as client:
+        deliver(client, [("a.pdf", PDF)])
+        api.state.worker.run_once(wait=True)
+        r = client.get("/api/runs").json()["runs"][0]
+        assert r["result"] == {
+            "summary": "Total unknown, due 2026-12-20. amounts: no total found. Needs a manual check.",
+            "outcome": "partial",
+            "values": {"invoice_date": "2026-11-20", "due_date": "2026-12-20", "currency": "DKK",
+                       "net": 1000.0, "vat": 250.0, "total": None},
+            "problems": ["amounts: no total found"],
+            "error": None,
+        }
+        assert r["history"][0]["result"] == r["result"]
+        with api.state.store.engine.connect() as c:  # queryable in SQL; the view has the summary as text
+            assert c.execute(text("SELECT json_extract(result, '$.values.currency') FROM reads")).scalar() == "DKK"
+            assert c.execute(text("SELECT summary FROM run_results")).scalar() == r["result"]["summary"]
+
+
+def test_a_failed_read_has_its_error_in_the_result(tmp_path):
+    api = create_service(settings(tmp_path), read=FakePipeline(ReadFailed("the pipeline refused the file (x)")),
+                         send=FakeHorizon(), start_worker=False)
+    with TestClient(api) as client:
+        deliver(client, [("a.pdf", PDF)])
+        api.state.worker.run_once(wait=True)
+        result = client.get("/api/runs").json()["runs"][0]["result"]
+    assert result == {"summary": "Could not read the PDF: the pipeline refused the file (x). Needs a manual check.",
+                      "outcome": "failed", "values": {}, "problems": [], "error": "the pipeline refused the file (x)"}
+
+
+def test_an_older_database_with_text_results_is_converted_once(tmp_path):
+    url = f"sqlite:///{tmp_path}/old.db"
+    store = RunStore(url)
+    run = store.add("a.pdf", PDF, mail())
+    with store.engine.begin() as c:  # as an older version left it: the result a line of text, version 0
+        c.execute(text("UPDATE runs SET status = 'READY', result = 'DKK 1,250.00. Ready to approve.'"))
+        c.execute(text("INSERT INTO reads (run_id, number, started_at, finished_at, result) "
+                       "VALUES (:id, 1, '2026-12-01', '2026-12-01', 'DKK 1,250.00. Ready to approve.')"), {"id": run.id})
+        c.execute(text("DELETE FROM schema_version"))
+    newer = RunStore(url)
+    assert newer.migrated == [1]
+    got = newer.get(run.id)
+    assert got.result == {"summary": "DKK 1,250.00. Ready to approve."}
+    assert got.history[0].result == {"summary": "DKK 1,250.00. Ready to approve."}
+    assert RunStore(url).migrated == []  # once only
+    assert RunStore(f"sqlite:///{tmp_path}/new.db").migrated == []  # a new database starts at the latest version
+
+
+@pytest.mark.skipif(not os.environ.get("TEST_DATABASE_URL"), reason="set TEST_DATABASE_URL to a PostgreSQL database")
+def test_postgresql_text_results_become_jsonb():
+    url = os.environ["TEST_DATABASE_URL"]
+    store = RunStore(url)
+    store.reset()
+    run = store.add("a.pdf", PDF, mail())
+    with store.engine.begin() as c:  # back to how an older version left it
+        c.execute(text("DROP VIEW run_results"))
+        for table in ("runs", "reads"):
+            c.execute(text(f"ALTER TABLE {table} ALTER COLUMN result TYPE text USING result->>'summary'"))
+        c.execute(text("UPDATE runs SET result = 'DKK 1,250.00. Ready to approve.'"))
+        c.execute(text("DELETE FROM schema_version"))
+    newer = RunStore(url)
+    assert newer.migrated == [1]
+    with newer.engine.connect() as c:
+        kinds = c.execute(text("SELECT table_name, data_type FROM information_schema.columns "
+                               "WHERE column_name = 'result' AND table_name IN ('runs', 'reads') ORDER BY 1")).all()
+        assert [tuple(k) for k in kinds] == [("reads", "jsonb"), ("runs", "jsonb")]
+        assert c.execute(text("SELECT result->>'summary' FROM runs")).scalar() == "DKK 1,250.00. Ready to approve."
+    assert newer.get(run.id).result == {"summary": "DKK 1,250.00. Ready to approve."}
+    newer.reset()
+
+
 def test_result_line():
     assert result_line(answer()) == ("DKK 1,250.00, due 2026-12-20. Ready to approve.", None)
     assert result_line(answer("partial"))[0] == "DKK 1,250.00, due 2026-12-20. Some values could not be read. Needs a manual check."
@@ -309,8 +529,9 @@ def test_result_line():
 
 def test_settings_come_from_environment_variables():
     s = RunServiceSettings.from_env({"PORT": "8001", "DEMO_MODE": "true", "PIPELINE_TIMEOUT": "30",
-                                     "DATA_DIR": "/data", "RETRY_SECONDS": "1,2", "HORIZON_URL": ""})
-    assert (s.port, s.demo_mode, s.pipeline_timeout, s.data_dir, s.retry_seconds) == (8001, True, 30.0, Path("/data"), (1, 2))
+                                     "DATABASE_URL": "postgresql://hiro:pw@db:5432/hiro", "RETRY_SECONDS": "1,2", "HORIZON_URL": ""})
+    assert (s.port, s.demo_mode, s.pipeline_timeout, s.retry_seconds) == (8001, True, 30.0, (1, 2))
+    assert s.database_url == "postgresql://hiro:pw@db:5432/hiro"
     assert s.horizon_url == "" and not s.horizon_configured
     assert RunServiceSettings(public_url="http://x/").run_url("hiro-1") == "http://x/runs/hiro-1"
 

@@ -83,3 +83,20 @@ def result_line(answer: dict[str, Any]) -> tuple[str, str | None]:
         shown = "; ".join(problems[:2]) + ("; …" if len(problems) > 2 else "") or "Some values could not be read"
         return f"{line} {shown.rstrip('.')}. Needs a manual check.", None
     return f"{line} Ready to approve.", None
+
+
+def structured_result(answer: dict[str, Any] | None, summary: str, error: str | None) -> dict[str, Any]:
+    """What a read found, as JSON (the result columns in HIRO's database):
+    summary   the one line on Horizon's card
+    outcome   ok | partial | failed
+    values    the invoice's values (invoice_date, due_date, currency, net, vat, total, ...)
+    problems  what the pipeline could not read or check
+    error     why the read failed, if it did"""
+    a = answer or {}
+    return {
+        "summary": summary,
+        "outcome": "failed" if error else a.get("status"),
+        "values": (a.get("invoice") or {}).get("values") or {},
+        "problems": [p for p in a.get("problems") or [] if isinstance(p, str)],
+        "error": error,
+    }

@@ -2,7 +2,7 @@
 
 For the web page (through its nginx, at /api/...; no login):
     GET  /api/info                      the app name and Horizon's address (for "← Horizon")
-    GET  /api/runs[?mail=<mail id>]     the latest runs; with mail: the runs from that mail
+    GET  /api/runs[?mail=<mail id>|?pdf=<SHA-256>]   the latest runs; from one mail; of one PDF
     GET  /api/runs/<id>                 one run (what a card on Horizon's board links to)
     GET  /api/runs/<id>/pdf             its PDF
     POST /api/runs/<id>/store           the result is checked: Horizon moves the card to Completed
@@ -22,9 +22,10 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 
 from .horizon import Horizon, Send, urllib_send
 from .multipart import parse_form
@@ -42,14 +43,15 @@ def create_service(
     start_worker: bool = True,
 ) -> FastAPI:
     log = logging.getLogger("hiro.runs")
-    store = RunStore(settings.data_dir)
+    store = RunStore(settings.database_url)
     horizon = Horizon(store, settings, send)
     worker = Worker(settings, store, horizon, read or PipelineClient(settings))
     max_bytes = int(settings.max_pdf_mb * 1024 * 1024)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        log.info("HIRO runs: data %s, pipeline %s, Horizon %s", settings.data_dir, settings.pipeline_url,
+        log.info("HIRO runs: database %s, pipeline %s, Horizon %s",
+                 store.engine.url.render_as_string(hide_password=True), settings.pipeline_url,
                  settings.horizon_url or "not configured")
         if start_worker:
             worker.start()
@@ -72,20 +74,22 @@ def create_service(
         return {"app": "HIRO", "horizon_url": settings.horizon_public_url or None}
 
     @api.get("/api/runs")
-    def runs(mail: str | None = None) -> dict[str, Any]:
-        return {"runs": [r.to_json() for r in store.latest(mail_id=mail)]}
+    def runs(mail: str | None = None, pdf: str | None = None) -> dict[str, Any]:
+        """?mail=<mail id>: the runs from one mail. ?pdf=<SHA-256>: every run of one PDF."""
+        return {"runs": [r.to_json() for r in store.latest(mail_id=mail, pdf_sha256=pdf)]}
 
     @api.get("/api/runs/{run_id}")
     def run(run_id: str) -> dict[str, Any]:
         return found(run_id).to_json()
 
     @api.get("/api/runs/{run_id}/pdf")
-    def pdf(run_id: str) -> FileResponse:
+    def pdf(run_id: str) -> Response:
         r = found(run_id)
-        path = store.pdf_path(r.id)
-        if not path.exists():
+        content = store.pdf(r.id)
+        if content is None:
             raise HTTPException(404, "The PDF is gone")
-        return FileResponse(path, media_type="application/pdf", filename=r.title)
+        return Response(content, media_type="application/pdf",
+                        headers={"Content-Disposition": f"inline; filename*=UTF-8''{quote(r.title)}"})
 
     @api.post("/api/runs/{run_id}/store")
     def store_result(run_id: str) -> dict[str, Any]:

@@ -4,7 +4,6 @@ read: reading is configured in hyperparams.py, as always."""
 from __future__ import annotations
 
 from dataclasses import dataclass, fields
-from pathlib import Path
 from typing import Any, Mapping
 
 
@@ -12,9 +11,11 @@ from typing import Any, Mapping
 class RunServiceSettings:
     """Defaults are for running it locally next to `make dev-api`. In Docker every
     value comes from an environment variable of the same name in upper case
-    (DATA_DIR, PUBLIC_URL, PIPELINE_URL, ...)."""
+    (DATABASE_URL, PUBLIC_URL, PIPELINE_URL, ...)."""
 
-    data_dir: Path = Path(".runs-data")  # runs.db and the PDFs (pdfs/<run id>.pdf)
+    # HIRO's database: the PDFs, runs and reads (runs/store.py). PostgreSQL in Docker and
+    # on Azure (postgresql://user:password@host:5432/hiro?sslmode=require); SQLite locally.
+    database_url: str = "sqlite:///.runs-data/runs.db"
     host: str = "127.0.0.1"
     port: int = 8011  # locally (make dev-runs); 8001 in Docker
     # How browsers reach the web page; each run's link on Horizon's board starts with it.
@@ -50,8 +51,6 @@ class RunServiceSettings:
             default = getattr(cls(), f.name)
             if isinstance(default, bool):
                 values[f.name] = raw.strip().lower() == "true"
-            elif isinstance(default, Path):
-                values[f.name] = Path(raw)
             elif isinstance(default, tuple):
                 values[f.name] = tuple(int(x) for x in raw.split(","))
             else:

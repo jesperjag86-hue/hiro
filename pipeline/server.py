@@ -14,7 +14,9 @@ is no run folder and no cache. API keys come from environment variables.
 
 from __future__ import annotations
 
+import json
 import os
+from dataclasses import asdict
 from typing import TYPE_CHECKING, Any, Callable
 
 from urllib.parse import unquote
@@ -24,6 +26,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from .handoff import HandoffPayload
+from .hashing import canonical_json, sha256_text
 from .llm import ModelRateLimits
 from .runner import run_in_memory
 
@@ -46,6 +49,14 @@ class StepReport(BaseModel):
     error: str | None = None
 
 
+class SettingsReport(BaseModel):
+    """The hyperparameters this answer was made with (hyperparams.py), so a stored
+    answer always says which settings produced it."""
+
+    hash: str  # short hash of `params`: the same settings give the same hash
+    params: dict[str, Any]
+
+
 class InvoiceResponse(BaseModel):
     """What POST /invoices returns (documented at /openapi.json)."""
 
@@ -53,6 +64,12 @@ class InvoiceResponse(BaseModel):
     invoice: HandoffPayload
     steps: dict[str, StepReport]
     problems: list[str]
+    settings: SettingsReport
+
+
+def settings_report(cfg: PipelineConfig) -> dict[str, Any]:
+    params = json.loads(canonical_json(asdict(cfg)))  # JSON types (tuples become lists)
+    return {"hash": sha256_text(canonical_json(params))[:16], "params": params}
 
 
 def create_app(
@@ -62,6 +79,7 @@ def create_app(
     **runtime: Any,  # tests: llamaparse=... fake, limiter=...
 ) -> FastAPI:
     graph = build_graph(cfg)
+    settings = settings_report(cfg)
     preload_libraries(cfg)
     # One set of per-model LLM rate limits for all requests: provider limits
     # (e.g. Gemini free tier) apply per project and model, not per request.
@@ -95,6 +113,7 @@ def create_app(
             "invoice": result["invoice"],
             "steps": result["steps"],
             "problems": result["errors"] + result.get("warnings", []),
+            "settings": settings,
         }
 
     return api

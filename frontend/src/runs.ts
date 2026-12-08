@@ -14,16 +14,40 @@ export interface MailSource {
   received_at?: string;
 }
 
+/** What a read found (the result columns in HIRO's database). */
+export interface RunResult {
+  summary: string; // the one line on Horizon's card
+  outcome?: string | null; // ok | partial | failed
+  values?: Record<string, string | number | null>; // the invoice's values
+  problems?: string[];
+  error?: string | null;
+}
+
+/** One time the run's PDF was read (Read again adds one); nothing is overwritten. */
+export interface Read {
+  number: number; // 1 = the first read
+  started_at: string | null;
+  finished_at: string | null; // null while it is being read
+  outcome: string | null; // ok | partial | failed
+  settings_hash: string | null; // the same hyperparams.py, the same hash
+  result: RunResult | null;
+  error: string | null;
+}
+
 export interface Run {
   id: string; // also the task id on Horizon's board
+  task_short_id: string | null; // the card's number in Horizon (#by6f), once known
   title: string; // the PDF's file name
   status: RunStatus;
   status_label: string;
   source: MailSource | null;
-  answer: InvoiceResponse | null; // the pipeline's whole answer
-  result: string | null; // the one line on Horizon's card
+  answer: InvoiceResponse | null; // the latest read's whole answer (only when one run is fetched)
+  result: RunResult | null; // the latest read's result; result.summary is the line on Horizon's card
   error: string | null; // why reading failed, if it did
   reads: number; // how often it was read (Read again)
+  history: Read[]; // every read, oldest first
+  settings_hash: string | null; // the settings of the latest read
+  pdf_sha256: string; // the PDF's fingerprint: the same PDF, the same value
   pdf_url: string;
   created_at: string;
   started_at: string | null;
@@ -34,6 +58,11 @@ export interface Run {
 export interface Info {
   app: string;
   horizon_url: string | null; // Horizon's board, for "← Horizon"
+}
+
+/** The card in Horizon: its page /t/<number>, or null when the number or Horizon's address is unknown. */
+export function cardUrl(run: Run, horizonUrl: string | null): string | null {
+  return run.task_short_id && horizonUrl ? `${horizonUrl.replace(/\/$/, "")}/t/${run.task_short_id}` : null;
 }
 
 /** The page for one run: what each card on Horizon's board links to. */
@@ -60,9 +89,13 @@ export function getRun(id: string, options: ApiOptions = defaultApiOptions()): P
   return call<Run>(`/runs/${encodeURIComponent(id)}`, options);
 }
 
-/** The latest runs; with `mail`, only the runs from that mail (one mail, several PDFs). */
-export async function listRuns(mail?: string, options: ApiOptions = defaultApiOptions()): Promise<Run[]> {
-  const query = mail ? `?mail=${encodeURIComponent(mail)}` : "";
+/** The latest runs; only those from one mail (several PDFs), or of one PDF (every time it arrived). */
+export async function listRuns(
+  filter: { mail?: string; pdf?: string } = {},
+  options: ApiOptions = defaultApiOptions(),
+): Promise<Run[]> {
+  const params = new URLSearchParams(Object.entries(filter).filter((e): e is [string, string] => Boolean(e[1])));
+  const query = params.size ? `?${params}` : "";
   return (await call<{ runs: Run[] }>(`/runs${query}`, options)).runs;
 }
 

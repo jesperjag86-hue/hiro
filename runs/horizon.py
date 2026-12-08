@@ -38,7 +38,7 @@ Send = Callable[[str, str, dict[str, Any], str], HttpAnswer]
 def urllib_send(method: str, url: str, body: dict[str, Any], api_key: str) -> HttpAnswer:
     request = urllib.request.Request(
         url,
-        data=json.dumps(body).encode(),
+        data=None if method == "GET" else json.dumps(body).encode(),
         method=method,
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
     )
@@ -91,8 +91,8 @@ class Horizon:
     def reading(self, run: Run) -> None:
         self._queue("PATCH", self._task(run), {"status": "RUNNING"})
 
-    def read(self, run: Run, result: str) -> None:
-        self._queue("PATCH", self._task(run), {"status": "READY", "result": result, "resultUrl": self.settings.run_url(run.id)})
+    def read(self, run: Run, summary: str) -> None:
+        self._queue("PATCH", self._task(run), {"status": "READY", "result": summary, "resultUrl": self.settings.run_url(run.id)})
 
     def stored(self, run: Run) -> None:
         self._queue("PATCH", self._task(run), {"status": "DONE"})
@@ -108,7 +108,7 @@ class Horizon:
             if row["next_attempt_at"] and datetime.fromisoformat(row["next_attempt_at"]) > now:
                 return
             attempts = row["attempts"] + 1
-            body = json.loads(row["body"])
+            body = row["body"]
             url = f"{self.settings.horizon_url.rstrip('/')}{row['path']}"
             try:
                 answer = self.send(row["method"], url, body, self.settings.horizon_api_key)
@@ -117,12 +117,39 @@ class Horizon:
                 return
             if 200 <= answer.status < 300 or (answer.status == 409 and body.get("status") == "DONE"):
                 self.store.outbox_result(row["n"], "sent", attempts, None, None)  # 409 on DONE: already completed
+                self._remember_card(answer)
             elif answer.status in (401, 408, 429) or answer.status >= 500:
                 self._retry_later(row, attempts, f"HTTP {answer.status}: {answer.body[:300]}", now)
                 return
             else:  # 400, 404, other 409: the same update can never succeed
                 self.log.error("Horizon refused %s %s: HTTP %s %s", row["method"], row["path"], answer.status, answer.body[:300])
                 self.store.outbox_result(row["n"], "failed", attempts, f"HTTP {answer.status}: {answer.body[:300]}", None)
+
+    def _remember_card(self, answer: HttpAnswer) -> None:
+        """Horizon answers with the card: keep its number (#by6f) with the run."""
+        try:
+            card = json.loads(answer.body or "{}")
+        except ValueError:
+            return
+        if isinstance(card, dict) and card.get("externalId") and card.get("shortId"):
+            self.store.set_task_short_id(card["externalId"], card["shortId"])
+
+    def fill_in_card_numbers(self) -> int:
+        """Asks Horizon for the card number of each run that has none yet (runs made
+        before HIRO stored it). Best effort: Horizon down or the card gone, it stays empty."""
+        if not self.settings.horizon_configured:
+            return 0
+        found = 0
+        for run_id in self.store.without_task_short_id():
+            url = f"{self.settings.horizon_url.rstrip('/')}/api/v1/tasks/{quote(run_id, safe='')}"
+            try:
+                answer = self.send("GET", url, {}, self.settings.horizon_api_key)
+            except Exception:
+                return found  # Horizon is not reachable now; try at the next start
+            if answer.status == 200:
+                self._remember_card(answer)
+                found += 1
+        return found
 
     def _retry_later(self, row: Any, attempts: int, error: str, now: datetime) -> None:
         waits = self.settings.retry_seconds

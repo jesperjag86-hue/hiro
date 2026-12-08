@@ -7,7 +7,7 @@ import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 
 from .horizon import Horizon
-from .reading import PipelineDown, Read, ReadFailed, failed_line, result_line
+from .reading import PipelineDown, Read, ReadFailed, failed_line, result_line, structured_result
 from .settings import RunServiceSettings
 from .store import Run, RunStore
 
@@ -60,25 +60,28 @@ class Worker:
     def _read_now(self, run: Run) -> None:
         self.horizon.reading(run)
         self.wake()  # the card moves to Running now, not after the read
-        answer, error = None, None
+        answer, error, summary = None, None, ""
         try:
-            pdf = self.store.pdf_path(run.id).read_bytes()
+            pdf = self.store.pdf(run.id)
+            if pdf is None:
+                raise ReadFailed("the PDF is not in the database")
             answer = self.read(pdf, run.title)
-            result, error = result_line(answer)
+            summary, error = result_line(answer)
         except PipelineDown:
             # Not the invoice's fault: it waits (its card stays in Running) and is tried next round.
             self.log.warning("The pipeline could not be reached; %s waits and is tried again", run.id)
             self.store.back_to_waiting(run.id)
             return
         except ReadFailed as e:
-            error, result = str(e), failed_line(str(e))
+            error, summary = str(e), failed_line(str(e))
         except Exception as e:  # unexpected: still finish the run, so a person sees it
             self.log.exception("Reading %s failed", run.id)
             error = f"unexpected error ({type(e).__name__})"
-            result = failed_line(error)
+            summary = failed_line(error)
+        result = structured_result(answer, summary, error)
         if self.store.finish(run.id, answer, result, error):  # False: removed meanwhile (demo reset)
-            self.horizon.read(run, result)
-            self.log.info("Read %s: %s", run.id, result)
+            self.horizon.read(run, summary)  # Horizon's card shows the summary line
+            self.log.info("Read %s: %s", run.id, summary)
         self.wake()
 
     # ---- background thread ----
@@ -89,8 +92,17 @@ class Worker:
         resumed = self.store.back_to_waiting()
         if resumed:
             self.log.info("%s run(s) that were being read when the service stopped are read again", resumed)
+        threading.Thread(target=self._fill_in_card_numbers, name="hiro-card-numbers", daemon=True).start()
         self._thread = threading.Thread(target=self._loop, name="hiro-runs", daemon=True)
         self._thread.start()
+
+    def _fill_in_card_numbers(self) -> None:
+        try:
+            found = self.horizon.fill_in_card_numbers()
+            if found:
+                self.log.info("Card numbers from Horizon filled in for %s run(s)", found)
+        except Exception:
+            self.log.exception("Could not fill in card numbers from Horizon")
 
     def stop(self) -> None:
         self._stop.set()
