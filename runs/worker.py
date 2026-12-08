@@ -7,6 +7,7 @@ import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 
 from .horizon import Horizon
+from .premiums import PremiumIndexDefaults, with_premium_note
 from .reading import PipelineDown, Read, ReadFailed, failed_line, result_line, structured_result
 from .settings import RunServiceSettings
 from .store import Run, RunStore
@@ -79,6 +80,11 @@ class Worker:
             error = f"unexpected error ({type(e).__name__})"
             summary = failed_line(error)
         result = structured_result(answer, summary, error)
+        if answer is not None and not error:  # a premium invoice: is each increase within the index?
+            check = self.store.premium_check(result["values"], PremiumIndexDefaults())
+            if check is not None:
+                summary = with_premium_note(summary, check)
+                result.update(summary=summary, premium_check=check)
         if self.store.finish(run.id, answer, result, error):  # False: removed meanwhile (demo reset)
             self.horizon.read(run, summary)  # Horizon's card shows the summary line
             self.log.info("Read %s: %s", run.id, summary)

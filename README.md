@@ -39,9 +39,30 @@ For an insurance broker: an insurer's premium invoice to a business client, with
 
 The web page shows the lines with their calculation and **a lamp: green when everything adds up, red when not** (on a run, on the upload page, and in the runs list). On an invoice without lines these values are left out, so it looks as before.
 
-Three sample invoices (`dummy_data/insurance.py`, fictional companies): Kystlinje Forsikring A/S (Danish, DKK: building, contents, 3 vehicles, liability, workers' compensation, a bundle discount, a fee), Norrsken Försäkring AB (Swedish, SEK: property, 3 vehicles, cargo, liability, business interruption, a discount, a fee) and Thamesmere Insurance plc (English, GBP: 2 buildings, contents, business interruption, liability, motor fleet, cyber, a mid-term credit, a fee).
+Three sample invoices (`dummy_data/insurance.py`), issued by real insurers so the premium index (below) can check them; everything else on them (addresses, numbers, policyholders, amounts) is made up: Tryg Forsikring A/S (Danish, DKK: building, contents, 3 vehicles, liability, workers' compensation, a bundle discount, a fee), Länsförsäkringar AB (Swedish, SEK: property, 3 vehicles, cargo, liability, business interruption, a discount, a fee) and Aviva Insurance Limited (English, GBP: 2 buildings, contents, business interruption, liability, motor fleet, cyber, a mid-term credit, a fee).
+
+### The premium index: did each premium rise within the insurer's indexation?
+
+HIRO keeps a table of insurers with **how much a premium may rise from 2026 to 2027** (a range: lowest and highest increase in percent), and **last year's premium for each policy**. When a premium invoice is read, the run service (`runs/premiums.py`) compares every policy line with last year's premium for the same insurer and policy number:
+
+- **green**: the increase lies within the insurer's range; **red**: it does not (above or below). Fees, discounts and lines without a policy number are not checked.
+- The invoice is green when every checked policy is within, red when one is not. Red adds "*n* premiums rose outside *insurer*'s index. Needs a manual check." to the card's line in Horizon.
+- The insurer is found by its name on the invoice (`issuer`), as whole words, so "Tryg" is not "Trygg-Hansa". An insurer or policy that is not in the tables is not checked, and the page says why.
+
+The run page shows the overall lamp and, per line, the 2026 premium and the increase with a lamp; the runs list has an **Index** column; **`/premiums`** lists the insurers' ranges and last year's premiums. The check is stored with the read (`result.premium_check`), so it shows what was known at the time; **Read again** checks again against the tables now.
+
+The insurers (Tryg, Topdanmark, Codan, Alm. Brand, Gjensidige, If, Länsförsäkringar, Folksam, Trygg-Hansa, Aviva, AXA, Allianz, Zurich, RSA, Hiscox) start with **example ranges, not their published indexation**: set the real figures from each insurer's renewal or indexation notice on the `/premiums` page (or in the `insurers` table) (`PremiumIndexDefaults` in `runs/premiums.py` only fills a new database, and never changes a row that is there). In demo mode the run service stores the sample invoices' 2026 premiums (`last_year_premiums()` in `dummy_data/insurance.py`): Tryg and Aviva rose within their range (green), one of Länsförsäkringar's trucks rose 12 % (red).
 
 First real run (LlamaParse fast tier, Gemini Flash Lite): every amount, date, policy number, cover, period and payment detail right, and all three add up. Two text details differ: the UK policyholder's name, which the fast parser mixes with the block next to it, and on the Swedish invoice whether "lastbil" belongs to the cover or to the vehicle.
+
+## Before and when storing: corrections, letters, and the index that fills itself
+
+HIRO has no login: **Your name** at the top of each page says who is working (a link from Horizon fills it in from `?demo_user=`). It goes with every change below, and with **Store** (Horizon's card then says who completed it).
+
+- **Correct values** (run page, while the result is ready to store): every value and, per line, policy number, premium, tax and amount. A correction never changes the read: it is its own row (`corrections`: the value read, the new value, who, when), and the page, the premium index check and Horizon's card use the values with the corrections on top. The lines' sums are worked out again. **Read again** starts from a new read. The runs page shows the **accuracy per field**: of the stored invoices, how many needed a correction of that value (`GET /api/accuracy`).
+- **Letter to the policyholder** (run page, when the index lamp is red): a draft in the insurer's language (Danish, Swedish, else English) naming each policy that rose outside the index, last year's and this year's premium and the increase, and that the broker is taking it up with the insurer. The employee edits it, sends it from their own mail program (**Copy** or **Open in mail program**) and presses **Mark as sent**; HIRO keeps the text as sent (`customer_letters`). HIRO never mails a customer by itself. The draft is a template (`runs/letters.py`), not an LLM.
+- **The index fills itself**: storing a premium invoice keeps its premiums (as corrected) as "last year's premium" for the year it covers, so next year's invoice is checked against them (`last_year_premiums`, with the run in `source_run_id`).
+- **Editing the index** (`/premiums`): change an insurer's range, add an insurer, add, change or delete a premium. Every change, here or from a stored invoice, is in **Changes** (`premium_changes`: what, old and new value, who, when, from where).
 
 ## Accuracy (development runs)
 
@@ -105,6 +126,11 @@ Everything HIRO does is kept in one database (`runs/store.py`), so the result of
 | `runs` | PDF received from the mailbox | its id (also the task id in Horizon and the link `/runs/<id>`), `task_short_id`: the number on its card in Horizon (`#by6f`; the card is at Horizon's `/t/by6f`), the PDF's `document_sha256`, the mail (`mail_id`, `source`: from, subject), status (`STAGED` → `RUNNING` → `READY` → `STORED`), when it was received and stored |
 | `reads` | time the PDF was read | `number` (1, 2, … for Read again), start and end, `outcome` (`ok`, `partial`, `failed`), `settings` (hyperparams.py as used) and `settings_hash`, `answer` (the pipeline's whole answer: values, problems, steps), `result` (JSON, below), the error |
 | `outbox` | update for Horizon | sent in order, retried while Horizon is down |
+| `insurers` | insurer and index year | `name` (as in `last_year_premiums`), `country`, `increase_min_pct` and `increase_max_pct` (how much a premium may rise from `index_year` to the next year), `aliases` (its names on invoices) |
+| `last_year_premiums` | insurer, policy and year | `premium` (before tax), `currency`, `policyholder`, `description`, `source_run_id` (the stored invoice it came from) |
+| `premium_changes` | change to the premium index | `table_name`, `item`, `field` (or added/deleted), `old_value`, `new_value`, `changed_by`, `source` (page, or `run <id>`), `changed_at` |
+| `corrections` | corrected value | `run_id`, `read_number`, `field` (`total`, `lines.3.premium`), `read_value`, `new_value`, `corrected_by`, `corrected_at` |
+| `customer_letters` | letter sent to a policyholder | `run_id`, `subject`, `text` (as sent), `sent_by`, `sent_at` |
 | `schema_version` | — | which migrations this database has had (see below) |
 | `run_results` (view) | finished read | the invoice's values as columns (`invoice_date`, `due_date`, `currency`, `net`, `vat`, `total`) next to the run, the mail and the settings; `summary` (text) and `result` (JSON); `latest` marks each run's latest read |
 
@@ -125,6 +151,14 @@ The pipeline puts the settings in every answer (`settings`: `hash` and `params`,
 **Looking things up** (inside Horizon: `make hiro-db` there, or any PostgreSQL client on `localhost:5433`, user `hiro`, database `hiro`, password `HIRO_DB_PASSWORD` in Horizon's `deploy/docker/.env`):
 
 ```sql
+-- set an insurer's real indexation for 2026 -> 2027
+UPDATE insurers SET increase_min_pct = 4.0, increase_max_pct = 7.5, updated_at = now()
+WHERE name = 'Tryg' AND index_year = 2026;
+
+-- add last year's premium for a policy
+INSERT INTO last_year_premiums (insurer, policy_number, year, premium, currency, policyholder, updated_at)
+VALUES ('Tryg', '40-118-0233', 2026, 36794.26, 'DKK', 'Vesterhavets Byggeselskab A/S', now());
+
 -- every result, newest first
 SELECT run_id, file_name, read_number, finished_at, invoice_date, due_date, currency, total, outcome
 FROM run_results ORDER BY finished_at DESC;

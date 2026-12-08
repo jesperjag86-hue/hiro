@@ -130,7 +130,8 @@ class InsuranceInvoiceSpec:
 
 
 def insurance_specs() -> list[InsuranceInvoiceSpec]:
-    """The three fictional insurance premium invoices."""
+    """The three sample insurance premium invoices: real insurers (Tryg, Länsförsäkringar,
+    Aviva) so the premium index can check them; everything else on them is made up."""
     D = Decimal
     year = (date(2027, 1, 1), date(2027, 12, 31))
 
@@ -139,12 +140,12 @@ def insurance_specs() -> list[InsuranceInvoiceSpec]:
 
     return [
         InsuranceInvoiceSpec(
-            folder="kystlinje_forsikring",
+            folder="tryg_forsikring",
             filename="praemieopkraevning_2026-118734.pdf",
             color=(0.05, 0.36, 0.45),
-            insurer=["Kystlinje Forsikring A/S", "Strandvejen 210", "2900 Hellerup", "Danmark"],
-            footer=["Kystlinje Forsikring A/S", "CVR 41 22 83 90", "Strandvejen 210, 2900 Hellerup",
-                    "erhverv@kystlinje.example", "+45 70 20 31 31"],
+            insurer=["Tryg Forsikring A/S", "Strandvejen 210", "2900 Hellerup", "Danmark"],
+            footer=["Tryg Forsikring A/S", "CVR 41 22 83 90", "Strandvejen 210, 2900 Hellerup",
+                    "erhverv@tryg.example", "+45 70 20 31 31"],
             policyholder=["Vesterhavets Byggeselskab A/S", "Att.: Økonomi", "Havnegade 12", "6700 Esbjerg"],
             customer_no="880-41522",
             broker="Nordvind Assurance Partners A/S",
@@ -189,12 +190,12 @@ def insurance_specs() -> list[InsuranceInvoiceSpec]:
             fmt_date=d_dash,
         ),
         InsuranceInvoiceSpec(
-            folder="norrsken_forsakring",
+            folder="lansforsakringar",
             filename="premieavi_4410-2026-883.pdf",
             color=(0.42, 0.22, 0.52),
-            insurer=["Norrsken Försäkring AB", "Kungsgatan 44", "111 35 Stockholm", "Sverige"],
-            footer=["Norrsken Försäkring AB", "Org.nr 516406-9921", "Kungsgatan 44, 111 35 Stockholm",
-                    "foretag@norrsken.example", "Bankgiro 5050-1188"],
+            insurer=["Länsförsäkringar AB", "Kungsgatan 44", "111 35 Stockholm", "Sverige"],
+            footer=["Länsförsäkringar AB", "Org.nr 516406-9921", "Kungsgatan 44, 111 35 Stockholm",
+                    "foretag@lansforsakringar.example", "Bankgiro 5050-1188"],
             policyholder=["Lindqvist Logistik AB", "Hamnvägen 7", "417 64 Göteborg", "Sverige"],
             customer_no="7731-0092",
             broker="Nordvind Assurance Partners AB",
@@ -236,12 +237,12 @@ def insurance_specs() -> list[InsuranceInvoiceSpec]:
             fmt_date=d_iso,
         ),
         InsuranceInvoiceSpec(
-            folder="thamesmere_insurance",
+            folder="aviva_insurance",
             filename="premium_invoice_TM-INV-2026-55871.pdf",
             color=(0.55, 0.12, 0.18),
-            insurer=["Thamesmere Insurance plc", "88 Fenwick Street", "London EC3M 5DD", "United Kingdom"],
-            footer=["Thamesmere Insurance plc", "Registered in England No. 09441872",
-                    "88 Fenwick Street, London EC3M 5DD", "commercial@thamesmere.example"],
+            insurer=["Aviva Insurance Limited", "88 Fenwick Street", "London EC3M 5DD", "United Kingdom"],
+            footer=["Aviva Insurance Limited", "Registered in England No. 09441872",
+                    "88 Fenwick Street, London EC3M 5DD", "commercial@aviva.example"],
             policyholder=["Ashcombe Hotels Ltd", "Finance Department", "The Old Maltings", "Bath BA1 2QF"],
             customer_no="AH-20417",
             broker="Nordvind Assurance Partners Ltd",
@@ -415,3 +416,28 @@ def make_insurance(data_dir: Path, specs: list[InsuranceInvoiceSpec] | None = No
             written.append(render(s, pdf, style))
         written.append(write_expected(pdf, s.expected()))
     return written
+
+
+def last_year_premiums(specs: list[InsuranceInvoiceSpec] | None = None) -> list[dict]:
+    """Last year's (2026) premium for every policy on the sample invoices, for the premium
+    index check (runs/premiums.py). Most rose within their insurer's index range (green);
+    one of Länsförsäkringar's trucks rose 12 % (red), so that invoice shows a red lamp."""
+    increase_pct = {"Tryg": Decimal("4.5"), "Länsförsäkringar": Decimal("4.0"), "Aviva": Decimal("3.5")}
+    outliers = {"FOR-118450": Decimal("12.0")}  # Volvo FH 500: well above the index
+    rows = []
+    for spec in specs or insurance_specs():
+        insurer = spec.insurer[0].split(" ")[0]  # "Tryg Forsikring A/S" -> "Tryg"
+        for line in spec.lines:
+            if not line.policy_number or line.cover in ("discount", "fee", "item"):
+                continue
+            rise = outliers.get(line.policy_number, increase_pct[insurer])
+            rows.append({
+                "insurer": insurer,
+                "policy_number": line.policy_number,
+                "year": 2026,
+                "premium": float(_cents(line.premium / (1 + rise / 100))),
+                "currency": spec.currency,
+                "policyholder": spec.policyholder[0],
+                "description": f"{line.description}: {line.insured_object}" if line.insured_object else line.description,
+            })
+    return rows

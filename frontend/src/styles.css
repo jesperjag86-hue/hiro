@@ -541,3 +541,192 @@ button.primary:disabled {
   background: var(--bad-bg);
 }
 
+
+/* ---- the premium index (premium invoices: did each premium rise within the insurer's index?) ---- */
+
+.lamp-none {
+  color: var(--muted);
+  background: var(--border);
+  font-weight: 500;
+}
+
+.lamp-off {
+  background: #c8ccd2;
+}
+
+.index-cell {
+  font-weight: 600;
+}
+
+.index-ok {
+  color: var(--ok);
+}
+
+.index-bad {
+  color: var(--bad);
+  background: var(--bad-bg);
+}
+
+.page-links {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.premium-tables h2 {
+  margin-top: 28px;
+}
+
+/* ---- who is working (HIRO has no login), corrections, letters, editing the index ---- */
+
+.editor-name {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.85rem;
+  color: var(--on-brand);
+}
+
+.editor-name input {
+  width: 11rem;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--on-brand);
+  font: inherit;
+}
+
+.editor-name input::placeholder {
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.brand-inner .editor-name + .brand-user {
+  margin-left: 14px;
+}
+
+.correction-form,
+.letter {
+  margin-top: 18px;
+}
+
+.correction-form input,
+.letter input,
+.letter textarea,
+.add-row input,
+.add-row select,
+.editing input {
+  font: inherit;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  min-width: 0;
+}
+
+.correction-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px 14px;
+  margin: 12px 0;
+}
+
+.correction-grid label,
+.letter-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.correction-lines input {
+  width: 7.5rem;
+}
+
+.letter-field {
+  margin-top: 10px;
+}
+
+.letter textarea {
+  width: 100%;
+  box-sizing: border-box;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.button-link {
+  display: inline-block;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 18px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.letters-sent {
+  margin: 12px 0 0;
+  padding-left: 0;
+  list-style: none;
+}
+
+.letters-sent pre {
+  white-space: pre-wrap;
+  font: inherit;
+  font-size: 0.85rem;
+}
+
+tr.corrected td,
+td.corrected {
+  background: var(--accent-soft);
+}
+
+.corrected-note {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.link-button {
+  background: none;
+  border: none;
+  padding: 0 4px;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.link-button.danger {
+  color: var(--bad);
+}
+
+.row-actions {
+  white-space: nowrap;
+}
+
+input.pct {
+  width: 4.5rem;
+}
+
+input.amount {
+  width: 7.5rem;
+}
+
+.add-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 10px 0 4px;
+  font-size: 0.9rem;
+}
+
+@media (max-width: 640px) {
+  .editor-name span {
+    display: none;
+  }
+  .editor-name input {
+    width: 8rem;
+  }
+}

@@ -12,6 +12,17 @@ tests and local development; the same code for both (SQLAlchemy Core).
                with which settings (hyperparams.py), the pipeline's whole answer,
                the one line for the board, or why it failed. Nothing is overwritten.
     outbox     the updates for Horizon, sent in order (runs/horizon.py)
+    insurers   the premium index: per insurer and year, how much a premium may rise to the
+               next year (lowest and highest increase in percent), and its names on invoices
+    last_year_premiums  per insurer, policy and year: the premium before tax, to check a
+               premium invoice against the index (runs/premiums.py); storing a premium
+               invoice adds its premiums for the next year's check
+    premium_changes  every change to insurers or last_year_premiums: what, old and new
+               value, who and when (the /premiums page, or a stored invoice)
+    corrections  values an employee corrected before storing (runs/corrections.py): per
+               run and read, the field, the value read and the value corrected, who, when
+    customer_letters  letters to the policyholder about premiums outside the index
+               (runs/letters.py), as sent, with who sent them and when
     schema_version  which of the migrations below this database has had
     run_results  a view: one row per finished read, with the invoice's values as
                columns (dates, currency, net, VAT, total) - for queries and exports
@@ -30,10 +41,12 @@ from sqlalchemy import (
     JSON,
     Column,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
     LargeBinary,
     MetaData,
+    Numeric,
     String,
     Table,
     Text,
@@ -49,6 +62,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Engine, make_url
+
+from .premiums import PremiumIndexDefaults, check_premiums, find_insurer
 
 
 def now() -> datetime:
@@ -84,6 +99,11 @@ class Schema:
     runs: Table
     reads: Table
     outbox: Table
+    insurers: Table
+    last_year_premiums: Table
+    premium_changes: Table
+    corrections: Table
+    customer_letters: Table
 
 
 def schema() -> Schema:
@@ -112,6 +132,7 @@ def schema() -> Schema:
         Column("error", Text),  # the latest read's error, if it failed
         Column("created_at", when, nullable=False),
         Column("stored_at", when),  # when an employee pressed Store
+        Column("stored_by", Text),  # who pressed it (the name on the page)
     )
     reads = Table(
         "reads", md,
@@ -140,8 +161,67 @@ def schema() -> Schema:
         Column("last_error", Text),
         Column("state", String(10), nullable=False, default="pending"),  # pending | sent | failed
     )
+    insurers = Table(
+        "insurers", md,
+        Column("n", Integer, primary_key=True, autoincrement=True),
+        Column("name", String(100), nullable=False),  # short name, as in last_year_premiums: Tryg
+        Column("index_year", Integer, nullable=False),  # the increase from this year to the next
+        Column("country", String(40)),
+        Column("increase_min_pct", Float, nullable=False),  # the range a premium may rise, in percent
+        Column("increase_max_pct", Float, nullable=False),
+        Column("aliases", as_json),  # other names on invoices: ["Tryg Forsikring A/S"]
+        Column("updated_at", when, nullable=False),
+        UniqueConstraint("name", "index_year"),
+    )
+    last_year_premiums = Table(
+        "last_year_premiums", md,
+        Column("n", Integer, primary_key=True, autoincrement=True),
+        Column("insurer", String(100), nullable=False, index=True),  # insurers.name
+        Column("policy_number", String(60), nullable=False),
+        Column("year", Integer, nullable=False),
+        Column("premium", Numeric(14, 2), nullable=False),  # before tax
+        Column("currency", String(3)),
+        Column("policyholder", Text),
+        Column("description", Text),  # the cover and what is insured
+        Column("updated_at", when, nullable=False),
+        Column("source_run_id", String(40)),  # the stored invoice it came from; empty: typed in or sample
+        UniqueConstraint("insurer", "policy_number", "year"),
+    )
+    premium_changes = Table(
+        "premium_changes", md,
+        Column("n", Integer, primary_key=True, autoincrement=True),
+        Column("table_name", String(30), nullable=False),  # insurers | last_year_premiums
+        Column("item", Text, nullable=False),  # Tryg 2026 | Tryg 40-118-0233 2026
+        Column("field", String(40), nullable=False),  # increase_max_pct, premium, ... or "added" / "deleted"
+        Column("old_value", as_json),
+        Column("new_value", as_json),
+        Column("changed_by", Text),
+        Column("source", Text),  # page | run <id>
+        Column("changed_at", when, nullable=False),
+    )
+    corrections = Table(
+        "corrections", md,
+        Column("n", Integer, primary_key=True, autoincrement=True),
+        Column("run_id", String(40), ForeignKey("runs.id", ondelete="CASCADE"), nullable=False, index=True),
+        Column("read_number", Integer, nullable=False),  # the read it corrects
+        Column("field", String(60), nullable=False),  # total, due_date, lines.3.premium
+        Column("read_value", as_json),  # what the pipeline read
+        Column("new_value", as_json),
+        Column("corrected_by", Text),
+        Column("corrected_at", when, nullable=False),
+    )
+    customer_letters = Table(
+        "customer_letters", md,
+        Column("n", Integer, primary_key=True, autoincrement=True),
+        Column("run_id", String(40), ForeignKey("runs.id", ondelete="CASCADE"), nullable=False, index=True),
+        Column("subject", Text, nullable=False),
+        Column("text", Text, nullable=False),  # as sent
+        Column("sent_by", Text),
+        Column("sent_at", when, nullable=False),
+    )
     Table("schema_version", md, Column("version", Integer, nullable=False))
-    return Schema(md, documents, runs, reads, outbox)
+    return Schema(md, documents, runs, reads, outbox, insurers, last_year_premiums, premium_changes, corrections,
+                  customer_letters)
 
 
 def migrations(dialect: str) -> list[list[str]]:
@@ -246,6 +326,7 @@ class Run:
     task_short_id: str | None = None  # the card's number in Horizon (#by6f)
     history: list[Read] = field(default_factory=list)  # every read, oldest first
     answer: dict[str, Any] | None = None  # the latest finished read's answer (only for one run)
+    stored_by: str | None = None  # who pressed Store
 
     @property
     def mail_id(self) -> str | None:
@@ -278,6 +359,7 @@ class Run:
             "started_at": latest.started_at if latest else None,
             "ready_at": done.finished_at if done else None,
             "stored_at": self.stored_at,
+            "stored_by": self.stored_by,
         }
 
 
@@ -340,7 +422,8 @@ class RunStore:
         return [
             Run(id=r["id"], title=r["title"], status=r["status"], source=r["source"], result=r["result"],
                 error=r["error"], created_at=iso(r["created_at"]), stored_at=iso(r["stored_at"]),
-                pdf_sha256=r["document_sha256"], task_short_id=r["task_short_id"], history=history[r["id"]])
+                pdf_sha256=r["document_sha256"], task_short_id=r["task_short_id"], history=history[r["id"]],
+                stored_by=r["stored_by"])
             for r in rows
         ]
 
@@ -420,9 +503,9 @@ class RunStore:
         the earlier reads are kept."""
         return self._move(run_id, "READY", "STAGED")
 
-    def store(self, run_id: str) -> bool:
+    def store(self, run_id: str, by: str | None = None) -> bool:
         """READY -> STORED: an employee checked the result. False if it was not READY."""
-        return self._move(run_id, "READY", "STORED", stored_at=now())
+        return self._move(run_id, "READY", "STORED", stored_at=now(), stored_by=by)
 
     def back_to_waiting(self, run_id: str | None = None) -> int:
         """RUNNING -> STAGED, dropping the unfinished read: one run (the pipeline could not be
@@ -457,11 +540,195 @@ class RunStore:
             return c.execute(select(func.count()).select_from(self.t.runs).where(self.t.runs.c.status != "STORED")).scalar() or 0
 
     def reset(self) -> None:
-        """Demo reset: forgets every run, read, PDF and pending Horizon update."""
+        """Demo reset: forgets every run, read, PDF and pending Horizon update, with their
+        corrections and letters, and the premiums that stored invoices added."""
         t = self.t
         with self.engine.begin() as c:
-            for table in (t.reads, t.outbox, t.runs, t.documents):
+            for table in (t.corrections, t.customer_letters, t.reads, t.outbox, t.runs, t.documents):
                 c.execute(delete(table))
+            c.execute(delete(t.last_year_premiums).where(t.last_year_premiums.c.source_run_id.is_not(None)))
+
+    # ---- the premium index (runs/premiums.py) ----
+    def add_insurers(self, insurers: Any, index_year: int) -> int:
+        """Adds the insurers not yet in the table for index_year; never changes one that is
+        there (its range may have been set by hand). Returns how many were added."""
+        t = self.t
+        with self.engine.begin() as c:
+            have = set(c.execute(select(t.insurers.c.name).where(t.insurers.c.index_year == index_year)).scalars())
+            new = [i for i in insurers if i.name not in have]
+            for i in new:
+                c.execute(insert(t.insurers).values(
+                    name=i.name, index_year=index_year, country=i.country, increase_min_pct=i.increase_min_pct,
+                    increase_max_pct=i.increase_max_pct, aliases=list(i.aliases), updated_at=now()))
+        return len(new)
+
+    def insurers(self, index_year: int) -> list[dict[str, Any]]:
+        t = self.t
+        with self.engine.connect() as c:
+            rows = c.execute(select(t.insurers).where(t.insurers.c.index_year == index_year)
+                             .order_by(t.insurers.c.country, t.insurers.c.name)).mappings().all()
+        return [{"name": r["name"], "index_year": r["index_year"], "country": r["country"],
+                 "increase_min_pct": r["increase_min_pct"], "increase_max_pct": r["increase_max_pct"],
+                 "aliases": list(r["aliases"] or []), "updated_at": iso(r["updated_at"])} for r in rows]
+
+    def add_last_year_premiums(self, rows: list[dict[str, Any]]) -> int:
+        """Adds the premiums not yet known (insurer, policy number, year); never changes one
+        that is there. Returns how many were added."""
+        t = self.t
+        added = 0
+        with self.engine.begin() as c:
+            for row in rows:
+                there = c.execute(select(t.last_year_premiums.c.n).where(
+                    t.last_year_premiums.c.insurer == row["insurer"],
+                    t.last_year_premiums.c.policy_number == row["policy_number"],
+                    t.last_year_premiums.c.year == row["year"])).first()
+                if there is None:
+                    c.execute(insert(t.last_year_premiums).values(
+                        insurer=row["insurer"], policy_number=row["policy_number"], year=row["year"],
+                        premium=row["premium"], currency=row.get("currency"), policyholder=row.get("policyholder"),
+                        description=row.get("description"), updated_at=now()))
+                    added += 1
+        return added
+
+    def last_year_premiums(self, year: int, insurer: str | None = None) -> list[dict[str, Any]]:
+        t = self.t
+        query = select(t.last_year_premiums).where(t.last_year_premiums.c.year == year)
+        if insurer is not None:
+            query = query.where(t.last_year_premiums.c.insurer == insurer)
+        with self.engine.connect() as c:
+            rows = c.execute(query.order_by(t.last_year_premiums.c.insurer, t.last_year_premiums.c.policy_number)
+                             ).mappings().all()
+        return [{"insurer": r["insurer"], "policy_number": r["policy_number"], "year": r["year"],
+                 "premium": float(r["premium"]), "currency": r["currency"], "policyholder": r["policyholder"],
+                 "description": r["description"], "updated_at": iso(r["updated_at"])} for r in rows]
+
+    def premium_check(self, values: dict[str, Any], defaults: PremiumIndexDefaults) -> dict[str, Any] | None:
+        """The premium index check of a read invoice's values (None: not a premium invoice)."""
+        insurers = self.insurers(defaults.index_year)
+        insurer = find_insurer(values.get("issuer"), insurers)
+        known = self.last_year_premiums(defaults.index_year, insurer["name"]) if insurer else []
+        last_year = {(r["insurer"], r["policy_number"]): r for r in known}
+        return check_premiums(values, insurers, last_year, defaults)
+
+    # ---- editing the premium index (the /premiums page, and stored invoices) ----
+    def _log(self, c: Any, table: str, item: str, field: str, old: Any, new: Any, by: str | None, source: str) -> None:
+        c.execute(insert(self.t.premium_changes).values(
+            table_name=table, item=item, field=field, old_value=old, new_value=new, changed_by=by, source=source,
+            changed_at=now()))
+
+    def set_insurer(self, name: str, index_year: int, changes: dict[str, Any], by: str | None,
+                    source: str = "page") -> bool:
+        """Changes an insurer's range, country or aliases, or adds the insurer; every change is
+        logged. Returns True when something changed."""
+        t = self.t
+        fields = ("country", "increase_min_pct", "increase_max_pct", "aliases")
+        with self.engine.begin() as c:
+            row = c.execute(select(t.insurers).where(t.insurers.c.name == name, t.insurers.c.index_year == index_year)
+                            ).mappings().first()
+            item = f"{name} {index_year}"
+            if row is None:
+                values = {k: changes.get(k) for k in fields}
+                values["aliases"] = list(values["aliases"] or [])
+                c.execute(insert(t.insurers).values(name=name, index_year=index_year, updated_at=now(), **values))
+                self._log(c, "insurers", item, "added", None, values, by, source)
+                return True
+            changed = {k: v for k, v in changes.items() if k in fields and v != row[k]}
+            if changed:
+                c.execute(update(t.insurers).where(t.insurers.c.n == row["n"]).values(updated_at=now(), **changed))
+                for k, v in changed.items():
+                    self._log(c, "insurers", item, k, row[k], v, by, source)
+            return bool(changed)
+
+    def set_premium(self, row: dict[str, Any], by: str | None, source: str = "page",
+                    source_run_id: str | None = None) -> str:
+        """Adds or changes last year's premium for one policy; logged. Returns added | changed | same."""
+        t = self.t
+        lp = t.last_year_premiums
+        fields = ("premium", "currency", "policyholder", "description")
+        item = f"{row['insurer']} {row['policy_number']} {row['year']}"
+        with self.engine.begin() as c:
+            there = c.execute(select(lp).where(lp.c.insurer == row["insurer"], lp.c.policy_number == row["policy_number"],
+                                               lp.c.year == row["year"])).mappings().first()
+            if there is None:
+                c.execute(insert(lp).values(insurer=row["insurer"], policy_number=row["policy_number"], year=row["year"],
+                                            updated_at=now(), source_run_id=source_run_id,
+                                            **{k: row.get(k) for k in fields}))
+                self._log(c, "last_year_premiums", item, "added", None, {k: row.get(k) for k in fields}, by, source)
+                return "added"
+            old = {k: (float(there[k]) if k == "premium" else there[k]) for k in fields}
+            changed = {k: row[k] for k in fields if row.get(k) is not None and row[k] != old[k]}
+            if not changed:
+                return "same"
+            c.execute(update(lp).where(lp.c.n == there["n"]).values(
+                updated_at=now(), source_run_id=source_run_id or there["source_run_id"], **changed))
+            for k, v in changed.items():
+                self._log(c, "last_year_premiums", item, k, old[k], v, by, source)
+            return "changed"
+
+    def delete_premium(self, insurer: str, policy_number: str, year: int, by: str | None) -> bool:
+        t = self.t
+        lp = t.last_year_premiums
+        with self.engine.begin() as c:
+            there = c.execute(select(lp).where(lp.c.insurer == insurer, lp.c.policy_number == policy_number,
+                                               lp.c.year == year)).mappings().first()
+            if there is None:
+                return False
+            c.execute(delete(lp).where(lp.c.n == there["n"]))
+            self._log(c, "last_year_premiums", f"{insurer} {policy_number} {year}", "deleted",
+                      {"premium": float(there["premium"]), "currency": there["currency"]}, None, by, "page")
+            return True
+
+    def premium_changes(self, limit: int = 50) -> list[dict[str, Any]]:
+        t = self.t
+        with self.engine.connect() as c:
+            rows = c.execute(select(t.premium_changes).order_by(t.premium_changes.c.n.desc()).limit(limit)).mappings().all()
+        return [{"table": r["table_name"], "item": r["item"], "field": r["field"], "old_value": r["old_value"],
+                 "new_value": r["new_value"], "changed_by": r["changed_by"], "source": r["source"],
+                 "changed_at": iso(r["changed_at"])} for r in rows]
+
+    # ---- corrections (runs/corrections.py) ----
+    def add_corrections(self, run_id: str, read_number: int, rows: list[dict[str, Any]], by: str | None) -> None:
+        with self.engine.begin() as c:
+            for row in rows:
+                c.execute(insert(self.t.corrections).values(
+                    run_id=run_id, read_number=read_number, field=row["field"], read_value=row.get("read_value"),
+                    new_value=row["new_value"], corrected_by=by, corrected_at=now()))
+
+    def corrections(self, run_id: str, read_number: int | None = None) -> list[dict[str, Any]]:
+        t = self.t
+        query = select(t.corrections).where(t.corrections.c.run_id == run_id)
+        if read_number is not None:
+            query = query.where(t.corrections.c.read_number == read_number)
+        with self.engine.connect() as c:
+            rows = c.execute(query.order_by(t.corrections.c.n)).mappings().all()
+        return [{"read_number": r["read_number"], "field": r["field"], "read_value": r["read_value"],
+                 "new_value": r["new_value"], "corrected_by": r["corrected_by"],
+                 "corrected_at": iso(r["corrected_at"])} for r in rows]
+
+    def correction_counts(self) -> dict[str, Any]:
+        """For the accuracy per field: the runs read and stored, and per field how many of
+        them an employee corrected."""
+        t = self.t
+        with self.engine.connect() as c:
+            stored = c.execute(select(func.count()).select_from(t.runs).where(t.runs.c.status == "STORED")).scalar() or 0
+            rows = c.execute(select(t.corrections.c.run_id, t.corrections.c.field)
+                             .join(t.runs, t.runs.c.id == t.corrections.c.run_id)
+                             .where(t.runs.c.status == "STORED")).all()
+        return {"stored_runs": stored, "corrected": [(run_id, field) for run_id, field in rows]}
+
+    # ---- letters to policyholders (runs/letters.py) ----
+    def add_letter(self, run_id: str, subject: str, text: str, by: str | None) -> None:
+        with self.engine.begin() as c:
+            c.execute(insert(self.t.customer_letters).values(run_id=run_id, subject=subject, text=text, sent_by=by,
+                                                             sent_at=now()))
+
+    def letters(self, run_id: str) -> list[dict[str, Any]]:
+        t = self.t
+        with self.engine.connect() as c:
+            rows = c.execute(select(t.customer_letters).where(t.customer_letters.c.run_id == run_id)
+                             .order_by(t.customer_letters.c.n)).mappings().all()
+        return [{"subject": r["subject"], "text": r["text"], "sent_by": r["sent_by"], "sent_at": iso(r["sent_at"])}
+                for r in rows]
 
     # ---- outbox (updates for Horizon) ----
     def enqueue(self, method: str, path: str, body: dict[str, Any]) -> None:

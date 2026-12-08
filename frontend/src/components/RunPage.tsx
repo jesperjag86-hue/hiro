@@ -2,8 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, defaultApiOptions, type ApiOptions } from "../api";
 import { formatWhen } from "../format";
 import { cardUrl, getInfo, getRun, listRuns, readAgain, runPath, storeRun, type Run } from "../runs";
+import { editorName } from "../editor";
 import { BrandBar } from "./BrandBar";
 import { InvoiceDetails } from "./ResultCard";
+import { CorrectionForm, CorrectionsList, LetterPanel } from "./Review";
 
 export interface RunPageProps {
   id: string; // the run id from the URL: /runs/<id>
@@ -32,7 +34,7 @@ export function RunPage({ id, api: apiProp, brand = "Howden", pollMs = 3000 }: R
 
   useEffect(() => {
     let active = true;
-    getRun(id, api).then((found) => active && setRun(found), (e) => active && fail(e));
+    getRun(id, api, editorName()).then((found) => active && setRun(found), (e) => active && fail(e));
     getInfo(api).then((info) => active && setHorizonUrl(info.horizon_url), () => undefined);
     return () => {
       active = false;
@@ -42,7 +44,7 @@ export function RunPage({ id, api: apiProp, brand = "Howden", pollMs = 3000 }: R
   // Waiting or being read: check again until the result is there.
   useEffect(() => {
     if (run?.status !== "RUNNING" && run?.status !== "STAGED") return;
-    const timer = setTimeout(() => getRun(id, api).then(setRun, fail), pollMs);
+    const timer = setTimeout(() => getRun(id, api, editorName()).then(setRun, fail), pollMs);
     return () => clearTimeout(timer);
   }, [run, id, api, pollMs, fail]);
 
@@ -88,6 +90,12 @@ export function RunPage({ id, api: apiProp, brand = "Howden", pollMs = 3000 }: R
   }
 
   const reading = run?.status === "RUNNING" || run?.status === "STAGED";
+  // What the employee sees: the read's values, or with their corrections on top.
+  const shown =
+    run?.answer && run.corrected
+      ? { ...run.answer, invoice: { ...run.answer.invoice, values: run.corrected.values } }
+      : run?.answer;
+  const premiumCheck = run?.corrected ? run.corrected.premium_check : run?.result?.premium_check;
 
   return (
     <>
@@ -153,14 +161,23 @@ export function RunPage({ id, api: apiProp, brand = "Howden", pollMs = 3000 }: R
                 Could not read the PDF: {run.error}. Needs a manual check.
               </p>
             )}
-            {!reading && !run.error && run.result && <p className="run-result">{run.result.summary}</p>}
+            {!reading && !run.error && run.result && (
+              <p className="run-result">{run.corrected?.summary ?? run.result.summary}</p>
+            )}
 
-            {!reading && run.answer && <InvoiceDetails result={run.answer} />}
+            {!reading && shown && (
+              <InvoiceDetails result={shown} premiumCheck={premiumCheck} readValues={run.corrected?.read_values} />
+            )}
 
             <div className="run-actions">
               {run.status === "READY" && (
                 <>
-                  <button type="button" className="primary" onClick={() => act(storeRun)} disabled={busy}>
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => act((runId, options) => storeRun(runId, options, editorName()))}
+                    disabled={busy}
+                  >
                     {run.error ? "Mark as handled" : "Store the result"}
                   </button>
                   <button type="button" className="secondary" onClick={() => act(readAgain)} disabled={busy}>
@@ -170,13 +187,21 @@ export function RunPage({ id, api: apiProp, brand = "Howden", pollMs = 3000 }: R
               )}
               {run.status === "STORED" && (
                 <p className="stored" role="status">
-                  ✓ {run.error ? "Marked as handled" : "Stored"}, {formatWhen(run.stored_at)}. The card in Horizon is
+                  ✓ {run.error ? "Marked as handled" : "Stored"}
+                  {run.stored_by ? ` by ${run.stored_by}` : ""}, {formatWhen(run.stored_at)}. The card in Horizon is
                   completed.
+                  {run.result?.premium_check?.insurer && " Its premiums are kept for next year's premium index check."}
                 </p>
               )}
             </div>
+            {run.status === "READY" && !run.error && shown && (
+              <CorrectionForm run={run} values={shown.invoice.values} api={api} onSaved={setRun} />
+            )}
           </article>
         )}
+
+        {run && <LetterPanel run={run} api={api} onSent={setRun} />}
+        {run && run.corrections && <CorrectionsList corrections={run.corrections} />}
 
         {run && run.history.length > 0 && (
           <section className="card same-mail" aria-label="Reads">

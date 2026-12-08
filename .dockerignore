@@ -9,7 +9,8 @@
 .git/
 tests/
 scripts/
-dummy_data/
+# dummy_data/ IS in the image: in demo mode the run service stores the sample
+# policies' premiums from last year (dummy_data/insurance.py) for the premium index.
 **/__pycache__/
 .pytest_cache/
 *.md

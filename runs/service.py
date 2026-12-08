@@ -5,8 +5,17 @@ For the web page (through its nginx, at /api/...; no login):
     GET  /api/runs[?mail=<mail id>|?pdf=<SHA-256>]   the latest runs; from one mail; of one PDF
     GET  /api/runs/<id>                 one run (what a card on Horizon's board links to)
     GET  /api/runs/<id>/pdf             its PDF
-    POST /api/runs/<id>/store           the result is checked: Horizon moves the card to Completed
+    POST /api/runs/<id>/store           the result is checked: Horizon moves the card to Completed;
+                                        a premium invoice's premiums become next year's "last year"
     POST /api/runs/<id>/read-again      read the PDF again with the settings in hyperparams.py now
+    POST /api/runs/<id>/corrections     correct values the pipeline misread (before storing)
+    POST /api/runs/<id>/letter          the letter to the policyholder was sent (premiums outside the index)
+    GET  /api/accuracy                  per field: how many stored runs needed a correction
+    GET  /api/premiums                  the premium index: insurers' ranges, last year's premiums, changes
+    PUT  /api/premiums/insurers/<name>  set an insurer's range (or add the insurer)
+    PUT  /api/premiums/policies         add or change last year's premium for a policy
+    DELETE /api/premiums/policies/<insurer>/<policy>/<year>
+The page sends who did it as "by" (HIRO has no login: the name typed on the page).
 
 For Horizon (container to container, not through the web page):
     POST /inbox                         the mail handler hands over PDF(s) with their mail note
@@ -24,13 +33,15 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import Response
 
 from .horizon import Horizon, Send, urllib_send
 from .multipart import parse_form
 from .reading import PipelineClient, Read
 from .settings import RunServiceSettings
+from .premiums import PremiumIndexDefaults
+from .review import CorrectionError, Review
 from .store import RunStore
 from .worker import Worker
 
@@ -44,6 +55,13 @@ def create_service(
 ) -> FastAPI:
     log = logging.getLogger("hiro.runs")
     store = RunStore(settings.database_url)
+    index = PremiumIndexDefaults()
+    store.add_insurers(index.insurers, index.index_year)  # new insurers only: ranges set by hand are kept
+    if settings.demo_mode:  # the sample premium invoices' policies, so the demo shows the check
+        from dummy_data.insurance import last_year_premiums
+
+        store.add_last_year_premiums(last_year_premiums())
+    review = Review(store, index)
     horizon = Horizon(store, settings, send)
     worker = Worker(settings, store, horizon, read or PipelineClient(settings))
     max_bytes = int(settings.max_pdf_mb * 1024 * 1024)
@@ -73,14 +91,85 @@ def create_service(
     def info() -> dict[str, Any]:
         return {"app": "HIRO", "horizon_url": settings.horizon_public_url or None}
 
+    def who(body: dict[str, Any] | None, required: bool = True) -> str | None:
+        name = str((body or {}).get("by") or "").strip()[:100] or None
+        if required and not name:
+            raise HTTPException(400, "Type your name at the top of the page first")
+        return name
+
+    # ---- the premium index (runs/premiums.py) ----
+    @api.get("/api/premiums")
+    def premiums() -> dict[str, Any]:
+        """The premium index the invoices are checked against, and its latest changes."""
+        return {"index_year": index.index_year, "next_year": index.index_year + 1,
+                "insurers": store.insurers(index.index_year),
+                "last_year_premiums": store.last_year_premiums(index.index_year),
+                "next_year_premiums": store.last_year_premiums(index.index_year + 1),
+                "changes": store.premium_changes()}
+
+    def percent(body: dict[str, Any], key: str) -> float:
+        try:
+            value = float(body[key])
+        except (KeyError, TypeError, ValueError):
+            raise HTTPException(400, f"{key} must be a number (percent)") from None
+        if not -50 <= value <= 100:
+            raise HTTPException(400, f"{key} must be between -50 and 100 percent")
+        return round(value, 2)
+
+    @api.put("/api/premiums/insurers/{name}")
+    def set_insurer(name: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        by = who(body)
+        low, high = percent(body, "increase_min_pct"), percent(body, "increase_max_pct")
+        if low > high:
+            raise HTTPException(400, "The lowest increase must not be above the highest")
+        changes: dict[str, Any] = {"increase_min_pct": low, "increase_max_pct": high}
+        if "country" in body:
+            changes["country"] = str(body["country"] or "").strip() or None
+        if "aliases" in body:
+            changes["aliases"] = [str(a).strip() for a in body["aliases"] or [] if str(a).strip()]
+        name = name.strip()
+        if not name:
+            raise HTTPException(400, "The insurer needs a name")
+        store.set_insurer(name, index.index_year, changes, by)
+        return premiums()
+
+    @api.put("/api/premiums/policies")
+    def set_policy(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        by = who(body)
+        insurer, policy = str(body.get("insurer") or "").strip(), str(body.get("policy_number") or "").strip()
+        if not insurer or not policy:
+            raise HTTPException(400, "Insurer and policy number are needed")
+        try:
+            premium, year = round(float(body["premium"]), 2), int(body.get("year") or index.index_year)
+        except (KeyError, TypeError, ValueError):
+            raise HTTPException(400, "The premium must be a number") from None
+        if premium <= 0:
+            raise HTTPException(400, "The premium must be above 0")
+        row = {"insurer": insurer, "policy_number": policy, "year": year, "premium": premium,
+               **{k: (str(body[k]).strip() or None) for k in ("currency", "policyholder", "description")
+                  if body.get(k) is not None}}
+        store.set_premium(row, by)
+        return premiums()
+
+    @api.delete("/api/premiums/policies/{insurer}/{policy_number}/{year}")
+    def delete_policy(insurer: str, policy_number: str, year: int, by: str = "") -> dict[str, Any]:
+        name = who({"by": by})
+        if not store.delete_premium(insurer, policy_number, year, name):
+            raise HTTPException(404, "No such premium")
+        return premiums()
+
+    @api.get("/api/accuracy")
+    def accuracy() -> dict[str, Any]:
+        return review.accuracy()
+
     @api.get("/api/runs")
     def runs(mail: str | None = None, pdf: str | None = None) -> dict[str, Any]:
         """?mail=<mail id>: the runs from one mail. ?pdf=<SHA-256>: every run of one PDF."""
         return {"runs": [r.to_json() for r in store.latest(mail_id=mail, pdf_sha256=pdf)]}
 
     @api.get("/api/runs/{run_id}")
-    def run(run_id: str) -> dict[str, Any]:
-        return found(run_id).to_json()
+    def run(run_id: str, by: str = "") -> dict[str, Any]:
+        return review.view(found(run_id), by.strip() or None)
 
     @api.get("/api/runs/{run_id}/pdf")
     def pdf(run_id: str) -> Response:
@@ -92,13 +181,41 @@ def create_service(
                         headers={"Content-Disposition": f"inline; filename*=UTF-8''{quote(r.title)}"})
 
     @api.post("/api/runs/{run_id}/store")
-    def store_result(run_id: str) -> dict[str, Any]:
+    def store_result(run_id: str, body: dict[str, Any] | None = Body(default=None)) -> dict[str, Any]:
         r = found(run_id)
-        if store.store(r.id):  # only from READY: pressing twice is harmless
-            horizon.stored(r)
+        by = who(body, required=False)
+        premiums_saved = review.store_run(r, by)
+        if premiums_saved is not None:  # only from READY: pressing twice is harmless
+            horizon.stored(r, by)
             worker.wake()  # send it to Horizon now
-            log.info("Stored %s", r.id)
-        return found(run_id).to_json()
+            log.info("Stored %s%s", r.id, f"; {premiums_saved} premiums for next year" if premiums_saved else "")
+        return review.view(found(run_id), by)
+
+    @api.post("/api/runs/{run_id}/corrections")
+    def correct(run_id: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        r = found(run_id)
+        by = who(body)
+        changes = body.get("changes")
+        if not isinstance(changes, list) or not changes:
+            raise HTTPException(400, "No corrections given")
+        try:
+            summary = review.correct(r, changes, by)
+        except CorrectionError as e:
+            raise HTTPException(409 if r.status != "READY" else 400, str(e)) from None
+        horizon.read(r, summary)  # the card shows the corrected line
+        worker.wake()
+        return review.view(found(run_id), by)
+
+    @api.post("/api/runs/{run_id}/letter")
+    def letter_sent(run_id: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        r = found(run_id)
+        by = who(body)
+        subject, text = str(body.get("subject") or "").strip(), str(body.get("text") or "").strip()
+        if not subject or not text:
+            raise HTTPException(400, "The letter needs a subject and a text")
+        store.add_letter(r.id, subject, text, by)
+        log.info("Letter to the policyholder of %s sent by %s", r.id, by)
+        return review.view(found(run_id), by)
 
     @api.post("/api/runs/{run_id}/read-again")
     def read_again(run_id: str) -> dict[str, Any]:
@@ -107,7 +224,7 @@ def create_service(
             raise HTTPException(409, "This run is stored; its card in Horizon is completed")
         if store.read_again(r.id):  # READY -> waiting; the worker reads it and updates the card
             worker.wake()
-        return found(run_id).to_json()
+        return review.view(found(run_id))
 
     # ---- Horizon's mail handler ----
     @api.post("/inbox")

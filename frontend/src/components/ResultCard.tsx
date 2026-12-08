@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import type { InvoiceResponse, StepReport } from "../api";
+import type { InvoiceResponse, StepReport, Value } from "../api";
 import { formatSeconds, formatValue, label } from "../format";
-import { type CheckedLine, Lamp, LINE_KEYS, LinesTable } from "./Lines";
+import type { PremiumCheck } from "../runs";
+import { type CheckedLine, IndexLamp, Lamp, LINE_KEYS, LinesTable } from "./Lines";
 
 export type ItemState = "waiting" | "running" | "done" | "error";
 
@@ -72,26 +73,40 @@ export function StepsTable({ steps }: { steps: Record<string, StepReport> }) {
 
 /** What the pipeline extracted: every value (whatever its key), the problems, the steps.
  * Shared by the upload page and the run page (/runs/<id>). */
-export function InvoiceDetails({ result }: { result: InvoiceResponse }) {
+export function InvoiceDetails({
+  result,
+  premiumCheck,
+  readValues,
+}: {
+  result: InvoiceResponse;
+  premiumCheck?: PremiumCheck | null;
+  readValues?: Record<string, Value> | null; // corrected fields -> what the pipeline read
+}) {
   const values = result.invoice.values;
   const lines = Array.isArray(values.lines) ? (values.lines as unknown as CheckedLine[]) : [];
   return (
     <>
       <Lamp addsUp={values.adds_up} difference={values.difference} />
+      <IndexLamp check={premiumCheck} />
       <table className="values">
         <tbody>
           {Object.entries(values)
             .filter(([key]) => !LINE_KEYS.includes(key))
             .map(([key, value]) => (
-            <tr key={key}>
+            <tr key={key} className={readValues && key in readValues ? "corrected" : undefined}>
               <th scope="row">{label(key)}</th>
-              <td>{formatValue(value)}</td>
+              <td>
+                {formatValue(value)}
+                {readValues && key in readValues && (
+                  <span className="corrected-note"> corrected · read: {formatValue(readValues[key])}</span>
+                )}
+              </td>
             </tr>
           ))}
         </tbody>
       </table>
 
-      <LinesTable lines={lines} total={values.lines_total} />
+      <LinesTable lines={lines} total={values.lines_total} premiumCheck={premiumCheck} readValues={readValues} />
 
       {result.problems.length > 0 && (
         <ul className="problems" aria-label="Problems">

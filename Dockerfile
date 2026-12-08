@@ -20,8 +20,9 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY main.py hyperparams.py ./
 COPY pipeline ./pipeline
 COPY runs ./runs
+COPY dummy_data ./dummy_data
 # Bytecode is compiled now, so Python never tries to write __pycache__ at runtime.
-RUN python -m compileall -q main.py hyperparams.py pipeline runs
+RUN python -m compileall -q main.py hyperparams.py pipeline runs dummy_data
 
 # The app user owns nothing and has no home directory: even on a writable
 # filesystem it could not change the app. The server also refuses to start

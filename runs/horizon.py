@@ -94,8 +94,8 @@ class Horizon:
     def read(self, run: Run, summary: str) -> None:
         self._queue("PATCH", self._task(run), {"status": "READY", "result": summary, "resultUrl": self.settings.run_url(run.id)})
 
-    def stored(self, run: Run) -> None:
-        self._queue("PATCH", self._task(run), {"status": "DONE"})
+    def stored(self, run: Run, by: str | None = None) -> None:
+        self._queue("PATCH", self._task(run), {"status": "DONE", **({"completedBy": by} if by else {})})
 
     # ---- sending ----
     def flush(self, now: datetime | None = None) -> None:
