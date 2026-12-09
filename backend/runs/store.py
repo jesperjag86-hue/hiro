@@ -24,7 +24,7 @@ tests and local development; the same code for both (SQLAlchemy Core).
     customer_letters  letters to the policyholder about premiums outside the index
                (runs/letters.py), as sent, with who sent them and when
     tax_rules, commission_rates, payment_accounts  the rules of the invoice checks
-               (runs/checks.py): tax rate per country and cover, the broker's commission
+               (runs/checks/): tax rate per country and cover, the broker's commission
                per insurer and cover, the insurers' known payment accounts
     schema_version  which of the migrations below this database has had
     run_results  a view: one row per finished read, with the invoice's values as
@@ -760,7 +760,7 @@ class RunStore:
                  "new_value": r["new_value"], "changed_by": r["changed_by"], "source": r["source"],
                  "changed_at": iso(r["changed_at"])} for r in rows]
 
-    # ---- the rules of the checks (runs/checks.py) ----
+    # ---- the rules of the checks (runs/checks/) ----
     def add_rules(self, defaults: Any) -> None:
         """Adds the default rules that are not there yet; never changes one that is."""
         t = self.t

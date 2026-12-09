@@ -2,6 +2,8 @@ import type { Value } from "../api";
 import { formatValue, label } from "../format";
 import type { Check, CheckStatus, Checks } from "../runs";
 
+/** The checks in page order, with their labels for runs stored before the backend sent them
+ * (the backend's list is runs/checks/__init__.py, CHECKS). */
 const NAMES: [keyof Omit<Checks, "status">, string][] = [
   ["duplicate", "Duplicate"],
   ["payment", "Payment account"],
@@ -98,10 +100,15 @@ export function ChecksPanel({ checks, lines }: { checks?: Checks | null; lines: 
             return (
               <tr key={key} className={`check-${check.status}`}>
                 <th scope="row">
-                  <CheckLamp status={check.status} /> {name}
+                  <CheckLamp status={check.status} /> {check.label ?? name}
                 </th>
                 <td>
                   {check.note}
+                  {check.source && (
+                    <p className="check-source" title="Where this check is calculated">
+                      <code>{check.source}</code>
+                    </p>
+                  )}
                   <Details name={key} check={check} lines={lines} />
                 </td>
               </tr>

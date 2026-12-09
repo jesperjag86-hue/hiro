@@ -45,6 +45,18 @@ describe("the checks panel", () => {
     expect(within(policies).getByRole("img", { name: "Not checked" })).toBeTruthy();
   });
 
+  it("shows where each check is calculated, as the backend says", () => {
+    const withSource: Checks = {
+      ...CHECKS,
+      policy: { ...CHECKS.policy, label: "Policy in HIPPO", source: "backend/runs/checks/policy.py · check_policy" },
+    };
+    render(<ChecksPanel checks={withSource} lines={[]} />);
+    const policy = screen.getAllByRole("row").find((r) => r.textContent?.includes("Policy in HIPPO"))!;
+    expect(within(policy).getByText("backend/runs/checks/policy.py · check_policy")).toBeTruthy();
+    const tax = screen.getAllByRole("row").find((r) => r.textContent?.includes("Tax"))!;
+    expect(tax.querySelector(".check-source")).toBeNull(); // a run stored before: no source, its own label
+  });
+
   it("works out the payment date's lamp for lists", () => {
     const today = new Date(2026, 11, 8);
     expect(dueStatus("2026-12-01", false, today)).toBe("bad");

@@ -170,7 +170,7 @@ def create_service(
             raise HTTPException(404, "No such premium")
         return premiums()
 
-    # ---- the rules of the checks (runs/checks.py) ----
+    # ---- the rules of the checks (runs/checks/) ----
     RULE_TABLES = ("tax_rules", "commission_rates", "payment_accounts")
 
     @api.get("/api/rules")

@@ -790,3 +790,17 @@ input.wide-input {
     min-width: 0;
   }
 }
+
+/* ---- where a check is calculated (runs/checks/) ---- */
+p.check-source {
+  margin: 2px 0 0;
+}
+
+.check-source {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.check-source code {
+  font-size: inherit;
+}

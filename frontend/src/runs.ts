@@ -116,7 +116,7 @@ export interface Run {
   corrected?: Corrected | null; // the values with the corrections on top; null: none
   letter_draft?: LetterDraft | null; // premiums outside the index: a letter to the policyholder
   letters?: SentLetter[];
-  checks?: Checks | null; // the checks now (runs/checks.py)
+  checks?: Checks | null; // the checks now (runs/checks/, one file per check)
   card_line?: string | null; // the line on Horizon's card now
 }
 
@@ -126,6 +126,8 @@ export type CheckStatus = "ok" | "bad" | "warn" | "none";
 export interface Check {
   status: CheckStatus;
   note: string;
+  label?: string; // its name on the page (runs/checks/__init__.py, CHECKS)
+  source?: string; // where it is calculated: "backend/runs/checks/policy.py · check_policy"
   [detail: string]: unknown;
 }
 

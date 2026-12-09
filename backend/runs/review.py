@@ -1,6 +1,6 @@
 """What HIRO and the employee do with a read invoice, before and when storing it:
 
-- the checks (runs/checks.py): tax, commission, the policy in HIPPO, policies missing since
+- the checks (runs/checks/, one file per check): tax, commission, the policy in HIPPO, policies missing since
   last year, duplicates, the payment account, the due date; with the premium index
   (runs/premiums.py) they decide the card's line on Horizon's board;
 - corrections of values the pipeline misread (runs/corrections.py): the page, the checks
@@ -32,6 +32,7 @@ from .checks import (
     check_tax,
     commission_rate,
     country_of,
+    labelled,
     status_of,
     with_due,
     with_notes,
@@ -85,7 +86,7 @@ class Review:
             "due": check_due(values, stored, self.today(), self.rules),
         }
         checks["status"] = status_of([c["status"] for k, c in checks.items() if k != "due"])
-        return checks
+        return labelled(checks)  # each with its label and the file that calculated it (runs/checks/)
 
     def card_line(self, summary: str, checks: dict[str, Any]) -> str:
         """The read's line, with what the checks found and a due date warning in front."""

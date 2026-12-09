@@ -1,6 +1,6 @@
 """Looking a policy up in HIPPO (Horizon's policy reader): the policies an employee stored
 there, found by policy number (GET /api/records?value=..., with the INBOX_TOKEN that the
-apps share). HIRO checks each invoice line against them (runs/checks.py, check_policy)."""
+apps share). HIRO checks each invoice line against them (runs/checks/policy.py, check_policy)."""
 
 from __future__ import annotations
 

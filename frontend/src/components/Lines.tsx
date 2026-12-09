@@ -20,6 +20,16 @@ export interface CheckedLine {
 /** The values the lines table and the lamp show instead of the plain values table. */
 export const LINE_KEYS = ["lines", "lines_total", "difference", "adds_up"];
 
+/** Where a check is calculated, below it (the checks list: backend/runs/checks/__init__.py). */
+export function CheckSource({ source }: { source: string }) {
+  return (
+    <span className="check-source" title="Where this check is calculated">
+      {" "}
+      <code>{source}</code>
+    </span>
+  );
+}
+
 /** The lamp: green when every line and the total add up, red when not, nothing when there was nothing to check. */
 export function Lamp({ addsUp, difference }: { addsUp: Value | undefined; difference?: Value }) {
   if (addsUp !== true && addsUp !== false) return null;
@@ -30,6 +40,7 @@ export function Lamp({ addsUp, difference }: { addsUp: Value | undefined; differ
     <p className={`lamp-row ${addsUp ? "lamp-ok" : "lamp-bad"}`} role="status" aria-label={text}>
       <span className={`lamp ${addsUp ? "lamp-on-green" : "lamp-on-red"}`} aria-hidden="true" />
       {text}
+      <CheckSource source="backend/pipeline/nodes/check.py · check_lines" />
     </p>
   );
 }
@@ -60,6 +71,7 @@ export function IndexLamp({ check }: { check?: PremiumCheck | null }) {
       <p className="lamp-row lamp-none" role="status">
         <span className="lamp lamp-off" aria-hidden="true" />
         Premium index: {check.note}
+        <CheckSource source="backend/runs/premiums.py · check_premiums" />
       </p>
     );
   }
@@ -71,6 +83,7 @@ export function IndexLamp({ check }: { check?: PremiumCheck | null }) {
     <p className={`lamp-row ${check.ok ? "lamp-ok" : "lamp-bad"}`} role="status" aria-label={text}>
       <span className={`lamp ${check.ok ? "lamp-on-green" : "lamp-on-red"}`} aria-hidden="true" />
       {text}
+      <CheckSource source="backend/runs/premiums.py · check_premiums" />
     </p>
   );
 }

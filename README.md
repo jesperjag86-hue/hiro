@@ -86,6 +86,22 @@ HIRO has no login: **Your name** at the top of each page says who is working (a 
 
 After each read the run service checks the invoice (`runs/checks.py`); the run page shows a **Checks** panel with a lamp per check (green ok, red needs a person, amber look at it, grey not checked, with why), the runs list a **Checks** and a **Due** column, and the line on Horizon's card says what needs a person. Corrections are checked again.
 
+**Where each check is calculated.** One file per check, named after it, in `backend/runs/checks/`; the run page shows the file and function under each check.
+
+| On the run page | File | Function |
+|---|---|---|
+| Duplicate | `backend/runs/checks/duplicate.py` | `check_duplicate` |
+| Payment account | `backend/runs/checks/payment.py` | `check_payment` |
+| Policy in HIPPO | `backend/runs/checks/policy.py` | `check_policy` |
+| Tax | `backend/runs/checks/tax.py` | `check_tax` |
+| Commission | `backend/runs/checks/commission.py` | `check_commission` |
+| Policies since last year | `backend/runs/checks/policies.py` | `check_policies` |
+| Payment date | `backend/runs/checks/due.py` | `check_due` |
+| The lines add up | `backend/pipeline/nodes/check.py` | `check_lines` |
+| Premium index | `backend/runs/premiums.py` | `check_premiums` |
+
+The rules they share (tax rates, commission rates, known payment accounts, tolerances) are in `backend/runs/checks/rules.py` (`RulesDefaults`) and, as edited, on the `/rules` page. The list the page takes its labels from is `CHECKS` in `backend/runs/checks/__init__.py`: a new check is a new file there plus a line in `CHECKS`.
+
 | Check | What | Rules (on the `/rules` page) |
 |---|---|---|
 | Duplicate | the same PDF, or the same insurer and invoice number, in another run | — |
@@ -128,6 +144,8 @@ npm run test                                       # Vitest + Testing Library (A
 The page shows whatever keys the API returns in `values` and `steps`, so a new field in `InvoiceValues` appears without front-end changes. There is no login: for a cloud deployment, put the cloud's sign-in in front of the `web` container (e.g. Azure Container Apps authentication with Microsoft Entra ID).
 
 ## Inside Horizon (HIRO)
+
+**Inside Horizon, the tables are in Horizon's one database**: database `horizon`, schema `hiro`, with the login `hiro` (password `HIRO_DB_PASSWORD` in this project's `deploy/docker/.env`), which owns only that schema and starts there. Look them up with `make hiro-db` in horizon, or `make db` there for every app's schema; Horizon's README, "The database", has the picture. Run on its own (`make up` here), the app keeps its own small database.
 
 Horizon (the AI task board) runs this project as its invoice app, HIRO. Horizon holds no HIRO code: this project reads, keeps and shows its results, and Horizon only gets a card per result (status, one line of text and a link). Horizon builds the images from this folder and starts the same three containers as `make up` here:
 
@@ -187,7 +205,7 @@ Everything HIRO does is kept in one database (`runs/store.py`), so the result of
 
 The pipeline puts the settings in every answer (`settings`: `hash` and `params`, `pipeline/server.py`), so each read records exactly which hyperparameters produced it.
 
-**Looking things up** (inside Horizon: `make hiro-db` there, or any PostgreSQL client on `localhost:5433`, user `hiro`, database `hiro`, password `HIRO_DB_PASSWORD` in this project's `.env`):
+**Looking things up** (inside Horizon: `make hiro-db` there, in the schema `hiro` of Horizon's database; standalone: this project's own database):
 
 ```sql
 -- set an insurer's real indexation for 2026 -> 2027
