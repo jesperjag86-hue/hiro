@@ -24,7 +24,7 @@ def line(premium, tax, amount, **kw):
 
 
 @pytest.mark.parametrize("spec", insurance_specs(), ids=lambda s: s.folder)
-def test_insurance_invoice_extracts_every_policy_and_adds_up(spec, tmp_path, mock_gemini, sample_data):
+def test_insurance_invoice_extracts_every_policy_and_adds_up(spec, tmp_path, mock_llm, sample_data):
     out = run_one(sample_data / spec.folder / spec.filename, get_config(), tmp_path)
     values = extracted(out)
     result = compare(spec.expected(), values, EvalSettings())
@@ -83,7 +83,7 @@ def test_nothing_to_check():
     assert r["adds_up"] is None and r["lines_total"] == 100.0
 
 
-def test_an_invoice_without_lines_has_no_line_values(tmp_path, mock_gemini, sample_data):
+def test_an_invoice_without_lines_has_no_line_values(tmp_path, mock_llm, sample_data):
     """The answer files of ordinary invoices have no lines: their values look as before."""
     out = run_one(sample_data / "acme_ab" / "invoice_2026_001.pdf", get_config(), tmp_path)
     assert set(extracted(out)) == {"invoice_date", "due_date", "currency", "net", "vat", "total"}

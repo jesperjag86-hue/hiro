@@ -93,5 +93,5 @@ def test_llm_config_uses_the_node_class_defaults():
     cfg = llm()
     assert cfg.parse == hyperparams.ParseParams() and cfg.parse.engine == "llamaparse"
     assert cfg.dates == hyperparams.DateParams() and cfg.amounts == hyperparams.AmountParams()
-    assert cfg.dates.provider == cfg.amounts.provider == "gemini"
-    assert (cfg.dates.model, cfg.amounts.model) == ("gemma-4-31b-it", "gemini-3.5-flash-lite")
+    assert cfg.dates.provider == cfg.amounts.provider == "groq"
+    assert (cfg.dates.model, cfg.amounts.model) == ("openai/gpt-oss-20b", "openai/gpt-oss-20b")

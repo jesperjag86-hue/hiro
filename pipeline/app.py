@@ -98,7 +98,7 @@ def cli(
     if not args.serve:  # the server reads no files: keys come from the environment only
         load_env(app.env_file)
     drop_empty_env(("LLAMA_CLOUD_API_KEY", "LLAMA_CLOUD_BASE_URL", "ANTHROPIC_API_KEY",
-                    "GEMINI_API_KEY", "GOOGLE_API_KEY"))
+                    "GEMINI_API_KEY", "GOOGLE_API_KEY", "GROQ_API_KEY"))
 
     cfg = load_config(hyperparams)
     if args.serve:

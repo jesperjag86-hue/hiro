@@ -17,20 +17,20 @@ def run(cfg, w):
     return run_pipeline(cfg, data_dir=w["data"], run_root=w["runs"], cache_root=w["cache"])
 
 
-def test_second_run_is_all_hits_and_no_llm_calls(workdir, mock_gemini):
+def test_second_run_is_all_hits_and_no_llm_calls(workdir, mock_llm):
     first = run(llm_cfg(), workdir)
     assert first["summary"]["cache_misses"] == 15  # 3 invoices x 5 steps
-    assert len(mock_gemini.calls) == 9 == first["summary"]["llm_calls"]  # dates, amounts, lines per invoice
+    assert len(mock_llm.calls) == 9 == first["summary"]["llm_calls"]  # dates, amounts, lines per invoice
     assert first["summary"]["input_tokens"] == 900
 
     second = run(llm_cfg(), workdir)
     s = second["summary"]
     assert s["cache_hit_rate"] == 1.0 and s["cache_misses"] == 0
-    assert s["llm_calls"] == 0 and len(mock_gemini.calls) == 9
+    assert s["llm_calls"] == 0 and len(mock_llm.calls) == 9
     assert s["input_tokens"] == 0
 
 
-def test_changing_amount_params_reuses_parse_and_dates(workdir, mock_gemini):
+def test_changing_amount_params_reuses_parse_and_dates(workdir, mock_llm):
     run(llm_cfg(), workdir)
     rec = run(llm_cfg(currency_default="EUR"), workdir)
     for r in rec["results"]:
@@ -38,7 +38,7 @@ def test_changing_amount_params_reuses_parse_and_dates(workdir, mock_gemini):
     assert rec["summary"]["llm_calls"] == 3
 
 
-def test_renamed_pdf_still_hits_cache(workdir, mock_gemini):
+def test_renamed_pdf_still_hits_cache(workdir, mock_llm):
     run(llm_cfg(), workdir)
     src = workdir["data"] / "acme_ab" / "invoice_2026_001.pdf"
     src.rename(src.with_name("renamed.pdf"))
@@ -46,7 +46,7 @@ def test_renamed_pdf_still_hits_cache(workdir, mock_gemini):
     assert rec["summary"]["cache_misses"] == 0
 
 
-def test_run_folder_record(workdir, mock_gemini):
+def test_run_folder_record(workdir, mock_llm):
     rec = run(llm_cfg(), workdir)
     run_dir = workdir["runs"] / rec["run_dir"].split("/")[-1]
     on_disk = json.loads((run_dir / "run.json").read_text())
@@ -67,7 +67,7 @@ def test_run_folder_record(workdir, mock_gemini):
     assert cached["key"] == nodes["parse"]["key"] and cached["result"]["page_count"] == 1
 
 
-def test_run_summary_table(workdir, mock_gemini):
+def test_run_summary_table(workdir, mock_llm):
     run(llm_cfg(), workdir)
     rec = run(llm_cfg(), workdir)
     run_dir = Path(rec["run_dir"])
@@ -93,12 +93,12 @@ def test_failed_node_has_no_result_file_but_is_reported(tmp_path):
     assert "broken.pdf" in (Path(rec["run_dir"]) / "summary.md").read_text()
 
 
-def test_cache_has_no_temp_files_left(workdir, mock_gemini):
+def test_cache_has_no_temp_files_left(workdir, mock_llm):
     run(llm_cfg(), workdir)
     assert not [p for p in workdir["cache"].rglob("*") if p.name.endswith(".tmp")]
 
 
-def test_graph_is_stored_with_each_run(workdir, mock_gemini):
+def test_graph_is_stored_with_each_run(workdir, mock_llm):
     rec = run(llm_cfg(), workdir)
     run_dir = Path(rec["run_dir"])
     png = (run_dir / "graph.png").read_bytes()

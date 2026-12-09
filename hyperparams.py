@@ -1,11 +1,10 @@
 """Hyperparameters: one frozen class per node; the defaults are the values used.
 
-Parsing: LlamaParse (LLAMA_CLOUD_API_KEY in .env). Dates and amounts: Gemini
-(GEMINI_API_KEY in .env). With a key from a Google project without billing this
-runs on Gemini's free tier. Free-tier prompts and responses may be used by Google
-to improve its products and read by human reviewers; Google says not to send
-confidential or personal data there, and to use the paid tier for services
-offered to users in the EEA, Switzerland or the UK. Use a paid key for real invoices.
+Parsing: LlamaParse (LLAMA_CLOUD_API_KEY in .env). Dates, amounts and lines: Groq
+(GROQ_API_KEY in .env; a free key from https://console.groq.com/keys, no card). Groq
+keeps no inputs or outputs by default (its "Your data" page); check its terms before
+sending real invoices, and set Zero Data Retention in its Data Controls. A step can
+use Gemini (GEMINI_API_KEY) or Claude instead: set its provider and model.
 """
 
 from dataclasses import dataclass, field
@@ -25,10 +24,8 @@ class ParseParams:
 
 @dataclass(frozen=True)
 class DateParams:
-    provider: str = "gemini"  # "gemini" or "anthropic" (Claude); API keys in .env
-    # Gemma 4 31B: free tier 30 RPM / 14,400 per day. Check the exact ID with
-    # `uv run python -m scripts.list_gemini_models`.
-    model: str = "gemma-4-31b-it"
+    provider: str = "groq"  # "groq", "gemini" or "anthropic" (Claude); API keys in .env
+    model: str = "openai/gpt-oss-20b"  # Groq free tier: 30 RPM, 8K tokens/min, 1K per day
     system_prompt: str = """\
 You extract dates from the text of one invoice.
 
@@ -43,8 +40,8 @@ Write dates as YYYY-MM-DD. Numeric dates on these invoices are day-first (DD-MM-
 
 @dataclass(frozen=True)
 class AmountParams:
-    provider: str = "gemini"  # "gemini" or "anthropic" (Claude); API keys in .env
-    model: str = "gemini-3.5-flash-lite"  # free tier 15 RPM / 500 per day
+    provider: str = "groq"  # "groq", "gemini" or "anthropic" (Claude); API keys in .env
+    model: str = "openai/gpt-oss-20b"  # Groq free tier: 30 RPM, 8K tokens/min, 1K per day
     system_prompt: str = """\
 You extract the money amounts from the text of one invoice.
 
@@ -62,8 +59,9 @@ Write amounts as plain numbers with a dot as decimal separator (1.234,56 becomes
 
 @dataclass(frozen=True)
 class LineParams:
-    provider: str = "gemini"  # "gemini" or "anthropic" (Claude); API keys in .env
-    model: str = "gemini-3.5-flash-lite"  # nested output (one entry per line): a Gemini model, not Gemma
+    provider: str = "groq"  # "groq", "gemini" or "anthropic" (Claude); API keys in .env
+    # The hardest step (one entry per line): the larger model, with its own free-tier limits
+    model: str = "openai/gpt-oss-120b"  # Groq free tier: 30 RPM, 8K tokens/min, 1K per day
     system_prompt: str = """\
 You read one invoice for an insurance broker, usually an insurer's premium invoice to a business client with one line per policy.
 
@@ -91,9 +89,13 @@ class CheckParams:
 @dataclass(frozen=True)
 class RunSettings:
     max_concurrency: int = 8
-    # Requests per minute per model, at or below your free-tier limits
-    # (https://aistudio.google.com/rate-limit). One call per PDF per LLM step.
+    # Requests per minute per model, at or below your free-tier limits (Groq:
+    # https://console.groq.com/settings/limits; Gemini: https://aistudio.google.com/rate-limit).
+    # One call per PDF per LLM step. On Groq's free tier the 8K tokens/minute binds first:
+    # one call is about 2K tokens (the dates and amounts steps) or 4K (the lines step).
     llm_requests_per_minute: dict[str, float] = field(default_factory=lambda: {
+        "openai/gpt-oss-20b": 4,  # the dates and amounts steps share it: 2 invoices a minute
+        "openai/gpt-oss-120b": 2,
         "gemma-4-31b-it": 10,  # 30 RPM, but its 16K tokens/min binds first (~1.5K tokens per invoice)
         "gemini-3.5-flash-lite": 15,
         "gemini-3.1-flash-lite": 15,

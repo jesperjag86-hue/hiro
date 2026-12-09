@@ -29,7 +29,7 @@ def unlimited(cfg: PipelineConfig) -> PipelineConfig:
 def get_config(name: str = "llm") -> PipelineConfig:
     """The configuration in hyperparams.py for tests: local PyMuPDF parsing (tests
     never call LlamaCloud; LlamaParse has a fake in test_llamaparse.py) and no
-    LLM rate limit. LLM calls go to the mocked Gemini SDK (``mock_gemini``)."""
+    LLM rate limit. LLM calls go to the mocked Groq API (``mock_llm``)."""
     if name != "llm":
         raise ValueError(f"unknown test config {name!r}")
     local = hyperparams.ParseParams(engine="pymupdf", ocr=False, result_type=None, tier=None, tier_version=None)
@@ -64,11 +64,11 @@ def invoice_text(pdf: Path) -> str:
     return parse_pdf(str(pdf), local).result["text"].strip()
 
 
-class GeminiAPIMock:
-    """Mock for ``google.genai.Client``: ``client.models.generate_content``
-    finds which known invoice is in the prompt and replies with that invoice's
-    answer file as JSON, like Gemini would. Everything else in the pipeline
-    (GeminiLLM included) runs for real. ``calls`` holds each request's kwargs."""
+class AnswerFileMock:
+    """A mocked LLM API that finds which known invoice is in the prompt and replies with
+    that invoice's answer file as JSON, like the model would. Everything else in the
+    pipeline (the provider's client included) runs for real. ``calls`` holds each
+    request: model, contents (the prompt) and the provider's own request."""
 
     def __init__(self, *data_dirs: Path, delay: float = 0.0):
         self.delay = delay
@@ -76,8 +76,6 @@ class GeminiAPIMock:
         self._lock = threading.Lock()
         self.answers: list[tuple[str, dict]] = []
         self.add(*data_dirs)
-        self.client_class = mock.MagicMock(name="genai.Client")
-        self.client_class.return_value.models.generate_content.side_effect = self.generate_content
 
     def add(self, *data_dirs: Path) -> None:
         """Learn the invoices (and answer files) in more folders."""
@@ -90,22 +88,55 @@ class GeminiAPIMock:
     def models_used(self) -> set[str]:
         return {c["model"] for c in self.calls}
 
-    def generate_content(self, *, model, contents, config=None):
+    def answer_for(self, model: str, contents: str, request: object) -> dict:
         with self._lock:
-            self.calls.append({"model": model, "contents": contents, "config": config})
+            self.calls.append({"model": model, "contents": contents, "request": request})
         if self.delay:
             time.sleep(self.delay)
         matches = [answer for text, answer in self.answers if text and text in contents]
         if not matches:
-            raise AssertionError("Gemini mock: the prompt contains none of the known invoices")
+            raise AssertionError(f"{type(self).__name__}: the prompt contains none of the known invoices")
+        return matches[0]
+
+
+class GeminiAPIMock(AnswerFileMock):
+    """Mock for ``google.genai.Client``: ``client.models.generate_content``."""
+
+    def __init__(self, *data_dirs: Path, delay: float = 0.0):
+        super().__init__(*data_dirs, delay=delay)
+        self.client_class = mock.MagicMock(name="genai.Client")
+        self.client_class.return_value.models.generate_content.side_effect = self.generate_content
+
+    def generate_content(self, *, model, contents, config=None):
+        answer = self.answer_for(model, contents, config)
         usage = SimpleNamespace(prompt_token_count=100, candidates_token_count=20, thoughts_token_count=0)
-        return SimpleNamespace(text=json.dumps(matches[0]), usage_metadata=usage, prompt_feedback=None)
+        return SimpleNamespace(text=json.dumps(answer), usage_metadata=usage, prompt_feedback=None)
+
+
+class GroqAPIMock(AnswerFileMock):
+    """Mock for Groq's chat completions API: replaces ``pipeline.llm.groq_post``."""
+
+    def post(self, url, body, api_key, timeout):
+        assert url.endswith("/openai/v1/chat/completions") and api_key == "test-key"
+        answer = self.answer_for(body["model"], body["messages"][-1]["content"], body)
+        reply = {"choices": [{"message": {"role": "assistant", "content": json.dumps(answer)}, "finish_reason": "stop"}],
+                 "usage": {"prompt_tokens": 100, "completion_tokens": 20}}
+        return 200, {}, json.dumps(reply).encode()
+
+
+@pytest.fixture
+def mock_llm(monkeypatch, sample_data):
+    """Mock Groq, the provider hyperparams.py uses, for this test: no network, no real key.
+    Answers for the 9 sample invoices; call ``mock_llm.add(folder)`` for other invoices."""
+    api = GroqAPIMock(sample_data)
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    monkeypatch.setattr("pipeline.llm.groq_post", api.post)
+    return api
 
 
 @pytest.fixture
 def mock_gemini(monkeypatch, sample_data):
-    """Mock the Gemini SDK for this test: no network, no real key. Answers for
-    the 9 sample invoices; call ``mock_gemini.add(folder)`` for other invoices."""
+    """Mock the Gemini SDK for this test (a step with provider="gemini")."""
     api = GeminiAPIMock(sample_data)
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     monkeypatch.setattr("google.genai.Client", api.client_class)
@@ -114,9 +145,9 @@ def mock_gemini(monkeypatch, sample_data):
 
 @pytest.fixture(autouse=True)
 def no_api_keys(monkeypatch):
-    """Tests never reach LlamaCloud, Claude or Gemini: without keys the real clients refuse to start."""
+    """Tests never reach LlamaCloud, Claude, Gemini or Groq: without keys the real clients refuse to start."""
     for name in ("LLAMA_CLOUD_API_KEY", "ANTHROPIC_API_KEY", "LLAMA_CLOUD_BASE_URL",
-                 "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+                 "GEMINI_API_KEY", "GOOGLE_API_KEY", "GROQ_API_KEY"):
         monkeypatch.delenv(name, raising=False)
 
 

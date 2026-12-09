@@ -1,5 +1,5 @@
-"""LLM access for the extractor nodes: a client protocol, the Anthropic
-implementation and a shared rate limiter."""
+"""LLM access for the extractor nodes: a client protocol, the Anthropic, Gemini and
+Groq implementations and a shared rate limiter."""
 
 from __future__ import annotations
 
@@ -157,6 +157,118 @@ class GeminiLLM:
         )
 
 
+@dataclass(frozen=True)
+class GroqSettings:
+    """How HIRO calls Groq (https://console.groq.com/docs): its OpenAI-style chat API,
+    with the step's JSON schema as structured output. The gpt-oss models reason
+    before they answer; "low" keeps that short, and the reasoning text is not sent back."""
+
+    url: str = "https://api.groq.com/openai/v1/chat/completions"
+    reasoning_models: tuple[str, ...] = ("openai/gpt-oss-",)  # take reasoning_effort / include_reasoning
+    reasoning_effort: str = "low"
+    max_completion_tokens: int = 16000  # one entry per invoice line needs room; reasoning counts too
+    timeout_seconds: float = 120
+    first_wait_seconds: float = 5.0  # 429 / 5xx without a retry-after header: 5, 10, 20, ... seconds
+    max_wait_seconds: float = 60.0
+
+
+# (url, JSON body, API key, timeout) -> (HTTP status, response headers, response body); replaced in tests
+GroqPost = Callable[[str, dict[str, Any], str, float], tuple[int, dict[str, str], bytes]]
+
+
+def groq_post(url: str, body: dict[str, Any], api_key: str, timeout: float) -> tuple[int, dict[str, str], bytes]:
+    """POST with the standard library (no SDK): Groq's API is plain JSON over HTTPS."""
+    import json
+    import urllib.error
+    import urllib.request
+
+    request = urllib.request.Request(
+        url, data=json.dumps(body).encode(), method="POST",
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json",
+                 "User-Agent": "hiro-invoice-pipeline"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.status, dict(response.headers), response.read()
+    except urllib.error.HTTPError as e:
+        return e.code, dict(e.headers or {}), e.read()
+
+
+class GroqLLM:
+    """Structured extraction with Groq (free tier: https://console.groq.com/keys). The API key
+    comes from GROQ_API_KEY. Rate limits (429) and server errors are retried with the wait
+    Groq asks for (retry-after), else growing waits."""
+
+    def __init__(self, retries: int = 5, settings: GroqSettings | None = None, post: GroqPost | None = None,
+                 sleep: Callable[[float], None] = time.sleep):
+        import os
+
+        self.api_key = os.environ.get("GROQ_API_KEY", "")
+        if not self.api_key:
+            raise LLMError("GROQ_API_KEY is not set: add it to the .env file")
+        self.retries, self.settings, self.sleep = retries, settings or GroqSettings(), sleep
+        self.post = post
+
+    def body[T: BaseModel](self, model: str, system: str, prompt: str, schema: type[T]) -> dict[str, Any]:
+        s = self.settings
+        body: dict[str, Any] = {
+            "model": model,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+            "temperature": 0,
+            "max_completion_tokens": s.max_completion_tokens,
+            # Best effort (not strict): Groq's strict mode needs every field required, and
+            # the answer is validated against the schema here anyway.
+            "response_format": {"type": "json_schema",
+                                "json_schema": {"name": schema.__name__, "schema": schema.model_json_schema()}},
+        }
+        if model.startswith(s.reasoning_models):
+            body.update(reasoning_effort=s.reasoning_effort, include_reasoning=False)
+        return body
+
+    def _wait(self, attempt: int, headers: dict[str, str]) -> float:
+        retry_after = {k.lower(): v for k, v in headers.items()}.get("retry-after")
+        try:
+            wait = float(retry_after) if retry_after else self.settings.first_wait_seconds * 2 ** attempt
+        except ValueError:
+            wait = self.settings.first_wait_seconds * 2 ** attempt
+        return min(wait, self.settings.max_wait_seconds)
+
+    def extract[T: BaseModel](self, *, model: str, system: str, prompt: str, schema: type[T]) -> LLMResult:
+        import json
+
+        from pydantic import ValidationError
+
+        post = self.post or groq_post  # looked up per call, so tests can replace groq_post
+        body = self.body(model, system, prompt, schema)
+        for attempt in range(self.retries + 1):
+            status, headers, raw = post(self.settings.url, body, self.api_key, self.settings.timeout_seconds)
+            if status == 429 or status >= 500:
+                if attempt == self.retries:
+                    raise LLMError(f"Groq answered HTTP {status} {attempt + 1} times: {raw[:200].decode(errors='replace')}")
+                self.sleep(self._wait(attempt, headers))
+                continue
+            break
+        if status != 200:
+            raise LLMError(f"Groq refused the request: HTTP {status} {raw[:300].decode(errors='replace')}")
+        try:
+            data = json.loads(raw)
+            choice = data["choices"][0]
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            raise LLMError("Groq did not answer with a chat completion") from exc
+        if choice.get("finish_reason") == "length":
+            raise LLMError("Groq's output hit max_completion_tokens before finishing")
+        text = json_text(choice.get("message", {}).get("content") or "")
+        if not text:
+            raise LLMError("Groq returned no output")
+        try:
+            output = schema.model_validate_json(text)
+        except ValidationError as exc:
+            raise LLMError(f"Groq output does not match the schema: {exc.errors()[:2]}") from exc
+        usage = data.get("usage") or {}
+        return LLMResult(output=output, input_tokens=usage.get("prompt_tokens", 0) or 0,
+                         output_tokens=usage.get("completion_tokens", 0) or 0)
+
+
 def gemma_prompt(system: str, prompt: str, schema: type[BaseModel]) -> str:
     """One message for models without system instructions or JSON mode."""
     import json
@@ -184,4 +296,5 @@ def default_llm_factories(retries: int) -> dict[str, Callable[[], LLMClient]]:
     return {
         "anthropic": lambda: AnthropicLLM(retries=retries),
         "gemini": lambda: GeminiLLM(retries=retries),
+        "groq": lambda: GroqLLM(retries=retries),
     }

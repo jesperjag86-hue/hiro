@@ -7,7 +7,7 @@ from pipeline.nodes.dates import iso_date
 from tests.conftest import extracted, get_config, run_one
 
 
-def test_sample_invoice_matches_expected(tmp_path, mock_gemini, sample_data):
+def test_sample_invoice_matches_expected(tmp_path, mock_llm, sample_data):
     expected = json.loads((sample_data / "acme_ab" / "invoice_2026_001.json").read_text())
     out = run_one(sample_data / "acme_ab" / "invoice_2026_001.pdf", get_config(), tmp_path)
     assert out["status"] == "ok"
@@ -15,7 +15,7 @@ def test_sample_invoice_matches_expected(tmp_path, mock_gemini, sample_data):
     assert out["warnings"] == []
 
 
-def test_every_sample_matches_its_answer_file(tmp_path, mock_gemini, sample_data):
+def test_every_sample_matches_its_answer_file(tmp_path, mock_llm, sample_data):
     """Each sample <name>.pdf has <name>.json with the correct answer."""
     from pipeline.evaluate import EvalSettings, compare
 

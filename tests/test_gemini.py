@@ -59,8 +59,18 @@ def test_runtime_picks_client_by_provider():
         rt.client_for("openai")
 
 
+def on_gemini(cfg):
+    """cfg with every LLM step on Gemini, as hyperparams.py had it before Groq."""
+    from dataclasses import replace
+
+    return replace(cfg, dates=replace(cfg.dates, provider="gemini", model="gemma-4-31b-it"),
+                   amounts=replace(cfg.amounts, provider="gemini", model="gemini-3.5-flash-lite"),
+                   lines=replace(cfg.lines, provider="gemini", model="gemini-3.5-flash-lite"))
+
+
 def test_gemini_end_to_end_uses_one_model_per_step(workdir, mock_gemini):
-    rec = run_pipeline(get_config(), data_dir=workdir["data"], run_root=workdir["runs"], cache_root=workdir["cache"])
+    rec = run_pipeline(on_gemini(get_config()), data_dir=workdir["data"], run_root=workdir["runs"],
+                       cache_root=workdir["cache"])
     assert rec["summary"]["ok"] == 3
     assert mock_gemini.models_used == {"gemma-4-31b-it", "gemini-3.5-flash-lite"}
     assert rec["params_check"] == {"unused": {}, "not_run": []}
@@ -73,22 +83,23 @@ def test_provider_and_model_are_part_of_the_cache_key():
     dates = hyperparams.PipelineConfig().dates
     key = cache_key(dates, {"upstream": "x"})
     assert cache_key(replace(dates, provider="anthropic"), {"upstream": "x"}) != key
-    assert cache_key(replace(dates, model="gemini-3.5-flash-lite"), {"upstream": "x"}) != key
+    assert cache_key(replace(dates, model="openai/gpt-oss-120b"), {"upstream": "x"}) != key
 
 
 def test_missing_gemini_key_fails_per_pdf_not_the_run(workdir):
-    rec = run_pipeline(get_config("llm"), data_dir=workdir["data"], run_root=workdir["runs"],
+    rec = run_pipeline(on_gemini(get_config("llm")), data_dir=workdir["data"], run_root=workdir["runs"],
                        cache_root=workdir["cache"])
     assert rec["summary"]["partial"] == 3 and rec["summary"]["failed"] == 0
     assert "GEMINI_API_KEY is not set" in rec["results"][0]["errors"][0]
 
 
-def test_each_llm_step_has_its_own_free_tier_model():
+def test_every_llm_step_uses_a_groq_free_tier_model_with_a_rate_limit():
     cfg = hyperparams.PipelineConfig()
-    assert (cfg.dates.provider, cfg.dates.model) == ("gemini", "gemma-4-31b-it")
-    assert (cfg.amounts.provider, cfg.amounts.model) == ("gemini", "gemini-3.5-flash-lite")
+    assert (cfg.dates.provider, cfg.dates.model) == ("groq", "openai/gpt-oss-20b")
+    assert (cfg.amounts.provider, cfg.amounts.model) == ("groq", "openai/gpt-oss-20b")
+    assert (cfg.lines.provider, cfg.lines.model) == ("groq", "openai/gpt-oss-120b")
     limits = cfg.run.llm_requests_per_minute
-    assert cfg.dates.model in limits and cfg.amounts.model in limits
+    assert all(step.model in limits for step in (cfg.dates, cfg.amounts, cfg.lines))
 
 
 def test_gemini_client_retries_rate_limits(monkeypatch):
@@ -98,7 +109,7 @@ def test_gemini_client_retries_rate_limits(monkeypatch):
     assert retry.attempts == 5 and retry.max_delay == 60.0
 
 
-def test_server_shares_the_rate_limits_across_requests(sample_data, mock_gemini):
+def test_server_shares_the_rate_limits_across_requests(sample_data, mock_llm):
     from main import build_graph
     from pipeline.app import AppSettings
     from pipeline.llm import ModelRateLimits

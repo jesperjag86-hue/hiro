@@ -9,7 +9,7 @@ See `Plan Coding agent for an AI app dev and deploy pipeline.md` for the design.
 ```bash
 uv sync
 uv run pytest
-uv run python main.py                        # LlamaParse + Gemini (LLAMA_CLOUD_API_KEY and GEMINI_API_KEY in .env)
+uv run python main.py                        # LlamaParse + Groq (LLAMA_CLOUD_API_KEY and GROQ_API_KEY in .env)
 uv run python main.py --strict               # exit 2 if any hyperparameter went unused
 ```
 
@@ -128,7 +128,7 @@ Horizon (the AI task board) runs this project as its invoice app, HIRO. Horizon 
 | `/runs` | The latest runs |
 | `/` | The upload page, as before (nothing stored, nothing sent to Horizon) |
 
-There is no login: anyone who can reach the page can open runs and store results (in the cloud, put a company sign-in in front, as for the upload page). Horizon's demo mode changes nothing about reading: HIRO always uses the pipeline, so without `LLAMA_CLOUD_API_KEY` and `GEMINI_API_KEY` every invoice ends as "Could not read the PDF … Needs a manual check". Horizon's demo controls reach `hiro-runs` (`/demo/status`, `pause`, `resume`, `reset`) when `DEMO_MODE=true` and `DEMO_CONTROL_TOKEN` match.
+There is no login: anyone who can reach the page can open runs and store results (in the cloud, put a company sign-in in front, as for the upload page). Horizon's demo mode changes nothing about reading: HIRO always uses the pipeline, so without `LLAMA_CLOUD_API_KEY` and `GROQ_API_KEY` every invoice ends as "Could not read the PDF … Needs a manual check". Horizon's demo controls reach `hiro-runs` (`/demo/status`, `pause`, `resume`, `reset`) when `DEMO_MODE=true` and `DEMO_CONTROL_TOKEN` match.
 
 The run service's settings are environment variables, not hyperparameters (`runs/settings.py`: `DATABASE_URL`, `PUBLIC_URL`, `PIPELINE_URL`, `HORIZON_URL`, `HORIZON_API_KEY`, `INBOX_TOKEN`, ...). Standalone (`make up` here) it has no Horizon and no mailbox, so `/runs` stays empty.
 
@@ -245,12 +245,15 @@ Put keys in `.env` in the project root (gitignored; `.env.example` is the templa
 - `LLAMA_CLOUD_API_KEY`: for `parse.engine="llamaparse"` (the default). LlamaParse uploads each PDF to LlamaCloud; results are cached, so a PDF is only sent again when its content or the parse settings change.
   Parsing uses the cheapest tier, `tier="fast"` (1 credit = about $0.0015 per page, no AI model, fine for PDFs with a text layer). For scanned or complex layouts set `tier="cost_effective"` (3 credits) or higher in `ParseParams`.
 - `LLAMA_CLOUD_BASE_URL`: the LlamaCloud region. Leave empty for US keys; EU keys need `https://api.cloud.eu.llamaindex.ai` (otherwise: "Invalid API Key. Please check your region").
-- `GEMINI_API_KEY`: every LLM call uses the Gemini API, one free-tier model per step: dates on Gemma 4 31B (`gemma-4-31b-it`, 14,400 requests/day), amounts on `gemini-3.5-flash-lite` (500/day), so up to 500 PDFs a day. Check the exact model IDs your key can use with `uv run python -m scripts.list_gemini_models`. Gemma models get the system prompt and the JSON format inside the message, and the JSON is read from the reply. Get a key at https://aistudio.google.com/apikey. If `GOOGLE_API_KEY` is also set, the Gemini SDK uses that one.
+- `GROQ_API_KEY`: every LLM call uses Groq's free tier, one model per step: dates and amounts on `openai/gpt-oss-20b`, the invoice lines on the larger `openai/gpt-oss-120b`. Each model allows 1K requests a day, so up to 500 PDFs a day (dates and amounts share a model). Get a free key, no card, at https://console.groq.com/keys.
+- `GEMINI_API_KEY`: only if you switch a step to `provider="gemini"` (for example `gemini-3.5-flash-lite`, or Gemma 4 31B `gemma-4-31b-it`; check the IDs your key can use with `uv run python -m scripts.list_gemini_models`). Gemma models get the system prompt and the JSON format inside the message, and the JSON is read from the reply. Get a key at https://aistudio.google.com/apikey.
 - `ANTHROPIC_API_KEY`: only if you switch a step to `provider="anthropic"`.
 
-**Gemini free tier.** A key from a Google project without billing is on the free tier: no cost, but rate-limited per project (your limits: https://aistudio.google.com/rate-limit). `RunSettings.llm_requests_per_minute` sets a limit per model (Gemma 10, because its 16K tokens/minute binds before its 30 requests/minute; Flash Lite 15), the server shares these limits across all requests, and the SDK retries `429` responses with growing waits (`llm_retries`). Daily limits still apply: once reached, steps fail until the quota resets (midnight Pacific). Per Google's terms, free-tier prompts and responses may be used to improve Google's products and read by human reviewers, and Google asks not to send confidential or personal data; services offered to users in the EEA, Switzerland or the UK must use the paid tier. Use the free tier for the synthetic samples; use a paid key for real invoices.
+**Groq free tier.** No cost, but rate-limited per organization and model: 30 requests and 8K tokens a minute, 1K requests a day (your limits: https://console.groq.com/settings/limits). The tokens a minute bind first, so `RunSettings.llm_requests_per_minute` sets `openai/gpt-oss-20b` to 4 (the dates and amounts steps, about 2K tokens a call) and `openai/gpt-oss-120b` to 2 (the lines step, about 4K): about 2 invoices a minute. The server shares these limits across all requests, and HIRO's Groq client (`GroqLLM` in `pipeline/llm.py`, plain HTTPS, no SDK) retries `429` responses after the wait Groq asks for (`retry-after`), else with growing waits (`llm_retries`). Once a daily limit is reached, steps fail until it resets. The request asks for the step's JSON schema (structured output, best effort) and the answer is validated against it; the gpt-oss models reason first, kept short with `reasoning_effort="low"` (`GroqSettings`). Groq keeps no inputs or outputs by default; check its terms and set Zero Data Retention (Data Controls) before sending real invoices.
 
-Which LLM a step uses is set per step in `hyperparams.py`: `provider="gemini"` or `"anthropic"`, and `model`. Both providers get the same system prompt and prompt and must return the same JSON shape (validated with the same Pydantic models), so results are interchangeable. The provider is part of the cache key. Not needed after `ant auth login`.
+**Gemini free tier** (if a step uses Gemini). A key from a Google project without billing is on the free tier: no cost, but rate-limited per project (https://aistudio.google.com/rate-limit), and the SDK retries `429` responses with growing waits. Per Google's terms, free-tier prompts and responses may be used to improve Google's products and read by human reviewers, and Google asks not to send confidential or personal data; services offered to users in the EEA, Switzerland or the UK must use the paid tier. Use the free tier for the synthetic samples; use a paid key for real invoices.
+
+Which LLM a step uses is set per step in `hyperparams.py`: `provider="groq"`, `"gemini"` or `"anthropic"`, and `model`. All providers get the same system prompt and prompt and must return the same JSON shape (validated with the same Pydantic models), so results are interchangeable. The provider is part of the cache key. Not needed after `ant auth login`.
 
 ## Layout
 

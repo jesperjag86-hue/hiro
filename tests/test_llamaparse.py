@@ -62,7 +62,7 @@ def test_missing_api_key_gives_clear_error(repo_root, monkeypatch, sample_data):
         parse_pdf(str(pdf), ParseParams(engine="llamaparse", result_type="markdown"), runtime(None))
 
 
-def test_llamaparse_config_end_to_end(workdir, mock_gemini):
+def test_llamaparse_config_end_to_end(workdir, mock_llm):
     fake = FakeLlamaParse()
     cfg = unlimited(hyperparams.PipelineConfig())  # LlamaParse (fake) + Gemini (mocked)
     rec = run_pipeline(cfg, data_dir=workdir["data"], run_root=workdir["runs"],
@@ -70,10 +70,10 @@ def test_llamaparse_config_end_to_end(workdir, mock_gemini):
     assert rec["summary"]["ok"] == 3 and len(fake.calls) == 3
     assert rec["params_check"] == {"unused": {}, "not_run": []}
     # Cached: a second run sends nothing to LlamaParse or Gemini.
-    calls = len(mock_gemini.calls)
+    calls = len(mock_llm.calls)
     run_pipeline(cfg, data_dir=workdir["data"], run_root=workdir["runs"],
                  cache_root=workdir["cache"], llamaparse=fake)
-    assert len(fake.calls) == 3 and len(mock_gemini.calls) == calls
+    assert len(fake.calls) == 3 and len(mock_llm.calls) == calls
 
 
 def test_load_env_skips_empty_and_keeps_existing(tmp_path, monkeypatch):

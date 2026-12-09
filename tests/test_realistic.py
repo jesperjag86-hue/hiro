@@ -8,7 +8,7 @@ from tests.conftest import extracted, run_one
 
 
 @pytest.mark.parametrize("spec", sample_specs(), ids=lambda s: s.folder)
-def test_realistic_invoice_extracts(spec, tmp_path, mock_gemini, sample_data):
+def test_realistic_invoice_extracts(spec, tmp_path, mock_llm, sample_data):
     out = run_one(sample_data / spec.folder / spec.filename, get_config(), tmp_path)
     assert out["status"] == "ok"
     assert extracted(out) == spec.expected()

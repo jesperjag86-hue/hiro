@@ -16,7 +16,7 @@ def run(workdir, evaluate=True):
                    run_root=workdir["runs"], cache_root=workdir["cache"])
 
 
-def test_correct_results_score_full_marks(workdir, mock_gemini):
+def test_correct_results_score_full_marks(workdir, mock_llm):
     rec = run(workdir)
     score = rec["score"]
     assert (score["invoices"], score["with_answer_file"], score["all_keys_correct"]) == (3, 3, 3)
@@ -31,7 +31,7 @@ def test_correct_results_score_full_marks(workdir, mock_gemini):
     assert "| net | 3/3 | 100% |" in md
 
 
-def test_wrong_answer_file_is_caught(workdir, mock_gemini):
+def test_wrong_answer_file_is_caught(workdir, mock_llm):
     answer = workdir["data"] / "acme_ab" / "invoice_2026_002.json"
     data = json.loads(answer.read_text())
     data["net"] = 1.0  # the mocked API still answers with the true value
@@ -42,7 +42,7 @@ def test_wrong_answer_file_is_caught(workdir, mock_gemini):
     assert "5/6 (wrong: net)" in (Path(rec["run_dir"]) / "summary.md").read_text()
 
 
-def test_invoices_without_answer_file_are_not_scored(workdir, mock_gemini):
+def test_invoices_without_answer_file_are_not_scored(workdir, mock_llm):
     (workdir["data"] / "nordic_supply" / "invoice_8841.json").unlink()
     score = run(workdir)["score"]
     assert (score["invoices"], score["with_answer_file"]) == (3, 2)
@@ -67,7 +67,7 @@ def test_compare_rules():
         "invoice_date": True, "due_date": False, "currency": True, "net": True, "vat": True, "total": False}
 
 
-def test_evaluation_nodes_only_when_asked(workdir, mock_gemini):
+def test_evaluation_nodes_only_when_asked(workdir, mock_llm):
     on = build_graph(get_config(), evaluate=True).get_graph(xray=True).nodes
     off = build_graph(get_config()).get_graph(xray=True).nodes
     assert {"score", "process_invoice:evaluate"} <= set(on)
@@ -76,7 +76,7 @@ def test_evaluation_nodes_only_when_asked(workdir, mock_gemini):
     assert "score" not in rec and not list(Path(rec["run_dir"]).glob("*/*/eval.json"))
 
 
-def test_cli_run_evaluates(workdir, mock_gemini, capsys):
+def test_cli_run_evaluates(workdir, mock_llm, capsys):
     settings = app.AppSettings(env_file=str(workdir["root"] / "no.env"), data_dir=str(workdir["data"]),
                                runs_dir=str(workdir["runs"]), cache_dir=str(workdir["cache"]))
     assert app.cli(build_graph, SimpleNamespace(PipelineConfig=get_config), [], settings) == 0

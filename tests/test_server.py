@@ -20,7 +20,7 @@ def files_under(path: Path) -> set[str]:
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch, mock_gemini):
+def client(tmp_path, monkeypatch, mock_llm):
     monkeypatch.chdir(tmp_path)  # anything written relative to cwd would show up here
     api = create_app(build_graph, get_config("llm"), AppSettings(max_upload_mb=1))
     return TestClient(api), tmp_path
@@ -48,7 +48,7 @@ def test_upload_returns_result_and_stores_nothing(client, repo_root, sample_data
     assert {s["status"] for s in body["steps"].values()} == {"ok"}
     assert all("cache_path" not in s for s in body["steps"].values())
     # The answer says which settings made it: the same settings, the same hash.
-    assert body["settings"]["params"]["dates"]["provider"] == "gemini" and len(body["settings"]["hash"]) == 16
+    assert body["settings"]["params"]["dates"]["provider"] == "groq" and len(body["settings"]["hash"]) == 16
     assert upload(c, sample_data / "acme_ab" / "invoice_2026_001.pdf").json()["settings"] == body["settings"]
     assert files_under(cwd) == before  # no run folder, no cache, no copy of the PDF
 
@@ -97,7 +97,7 @@ def test_parallel_uploads(client, repo_root, sample_data):
     assert all(o["status"] == "ok" for o in out)
 
 
-def test_llamaparse_gets_the_bytes(tmp_path, monkeypatch, sample_data, mock_gemini):
+def test_llamaparse_gets_the_bytes(tmp_path, monkeypatch, sample_data, mock_llm):
     monkeypatch.chdir(tmp_path)
     fake = FakeLlamaParse()
     api = create_app(build_graph, unlimited(hyperparams.PipelineConfig()), AppSettings(), llamaparse=fake)
@@ -107,7 +107,7 @@ def test_llamaparse_gets_the_bytes(tmp_path, monkeypatch, sample_data, mock_gemi
     assert os.listdir(tmp_path) == []
 
 
-def test_request_reads_and_writes_no_files(sample_data, mock_gemini):
+def test_request_reads_and_writes_no_files(sample_data, mock_llm):
     """Record every file access (open, create, rename, delete) while requests
     are handled: there must be none, also for PDFs above multipart's 1 MB
     spooling limit and with the LlamaParse + Gemini path."""

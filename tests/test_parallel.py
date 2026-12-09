@@ -23,12 +23,12 @@ def timed_run(tmp: Path, data: Path, max_concurrency: int):
     return time.perf_counter() - t0, rec
 
 
-def test_parallel_is_faster_and_broken_pdf_fails_alone(tmp_path, mock_gemini):
+def test_parallel_is_faster_and_broken_pdf_fails_alone(tmp_path, mock_llm):
     n_pdfs = 50
     data = tmp_path / ".data"
     make_bulk(data, n_pdfs)
-    mock_gemini.add(data)
-    mock_gemini.delay = 0.02  # 20 ms simulated API latency per call
+    mock_llm.add(data)
+    mock_llm.delay = 0.02  # 20 ms simulated API latency per call
     broken = data / "broken_co" / "corrupt.pdf"
     broken.parent.mkdir(parents=True)
     broken.write_bytes(b"%PDF-1.7\nnot really a pdf")
@@ -44,10 +44,10 @@ def test_parallel_is_faster_and_broken_pdf_fails_alone(tmp_path, mock_gemini):
         assert [f["pdf_path"] for f in s["failures"]] == [str(broken)]
 
 
-def test_handoff_files_validate_against_the_model(tmp_path, mock_gemini):
+def test_handoff_files_validate_against_the_model(tmp_path, mock_llm):
     data = tmp_path / ".data"
     make_bulk(data, 5)
-    mock_gemini.add(data)
+    mock_llm.add(data)
     received = []
     rec = run_pipeline(cfg(4), data_dir=data, run_root=tmp_path / ".run", cache_root=tmp_path / ".cache",
                        downstream=received.append)
@@ -58,10 +58,10 @@ def test_handoff_files_validate_against_the_model(tmp_path, mock_gemini):
         assert payload.status == "ok" and payload.warnings == []
 
 
-def test_downstream_failure_stays_local(tmp_path, mock_gemini):
+def test_downstream_failure_stays_local(tmp_path, mock_llm):
     data = tmp_path / ".data"
     make_bulk(data, 3)
-    mock_gemini.add(data)
+    mock_llm.add(data)
 
     def flaky(payload):
         if payload["pdf_path"].endswith("invoice_0001.pdf"):

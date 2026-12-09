@@ -30,36 +30,36 @@ def run(cfg, w, **kw):
 
 def test_tracked_params_records_reads_only():
     p = TrackedParams(get_config("llm").dates)
-    assert p.provider == "gemini" and p.used == {"provider"}
+    assert p.provider == "groq" and p.used == {"provider"}
     with pytest.raises(AttributeError):
         p.provider = "anthropic"
 
 
-def test_setting_that_has_no_effect_is_flagged(workdir, mock_gemini):
+def test_setting_that_has_no_effect_is_flagged(workdir, mock_llm):
     rec = run(stray_config(), workdir)
     assert rec["params_check"] == {"unused": stray_unused(), "not_run": []}
 
 
-def test_default_config_flags_nothing(workdir, mock_gemini):
+def test_default_config_flags_nothing(workdir, mock_llm):
     rec = run(get_config(), workdir)
     assert rec["params_check"] == {"unused": {}, "not_run": []}
 
 
-def test_cached_run_reports_the_same(workdir, mock_gemini):
+def test_cached_run_reports_the_same(workdir, mock_llm):
     run(stray_config(), workdir)
     second = run(stray_config(), workdir)
     assert second["summary"]["cache_misses"] == 0
     assert second["params_check"]["unused"] == stray_unused()
 
 
-def test_llm_step_without_model_fails_per_pdf(workdir, mock_gemini):
+def test_llm_step_without_model_fails_per_pdf(workdir, mock_llm):
     cfg = get_config()
     rec = run(replace(cfg, dates=replace(cfg.dates, model="")), workdir)
     assert rec["summary"]["partial"] == 3
     assert "needs model" in rec["results"][0]["errors"][0]
 
 
-def test_cache_key_is_hyperparameters_and_input_only(tmp_path, sample_data, mock_gemini):
+def test_cache_key_is_hyperparameters_and_input_only(tmp_path, sample_data, mock_llm):
     """Changing a step's code (not its settings) reuses the cache: delete
     .cache/<step>/ to re-run it (see the README)."""
     from langgraph.graph import END, START, StateGraph
@@ -160,18 +160,17 @@ def test_node_that_never_ran_is_not_flagged(tmp_path):
     assert rec["params_check"] == {"unused": {}, "not_run": ["parse", "dates", "amounts", "lines", "check"]}
 
 
-def test_prompts_from_hyperparams_are_sent(workdir, mock_gemini):
+def test_prompts_from_hyperparams_are_sent(workdir, mock_llm):
     cfg = get_config()
     run(cfg, workdir)
-    flash = next(c for c in mock_gemini.calls if c["model"] == cfg.amounts.model)
-    assert flash["config"].system_instruction == cfg.amounts.system_prompt
-    assert flash["contents"].startswith("<invoice>\n") and flash["contents"].endswith("\n</invoice>")
-    gemma = next(c for c in mock_gemini.calls if c["model"] == cfg.dates.model)
-    assert gemma["contents"].startswith(cfg.dates.system_prompt.strip())  # Gemma: one message
-    assert all("{text}" not in c["contents"] for c in mock_gemini.calls)
+    for step in (cfg.dates, cfg.amounts, cfg.lines):  # each step's own system prompt, then the invoice
+        sent = [c for c in mock_llm.calls if c["request"]["messages"][0]["content"] == step.system_prompt]
+        assert sent and all(c["model"] == step.model for c in sent)
+        assert all(c["contents"].startswith("<invoice>\n") and c["contents"].endswith("\n</invoice>") for c in sent)
+    assert all("{text}" not in c["contents"] for c in mock_llm.calls)
 
 
-def test_prompt_without_text_placeholder_fails(workdir, mock_gemini):
+def test_prompt_without_text_placeholder_fails(workdir, mock_llm):
     cfg = get_config()
     rec = run(replace(cfg, amounts=replace(cfg.amounts, prompt="no placeholder")), workdir)
     assert rec["summary"]["partial"] == 3
@@ -214,7 +213,7 @@ def test_step_without_hyperparameters_fails():
         compile_graph(g, cfg)
 
 
-def test_strict_cli_exits_2_on_unused(workdir, mock_gemini, capsys):
+def test_strict_cli_exits_2_on_unused(workdir, mock_llm, capsys):
     from types import SimpleNamespace
 
     app = AppSettings(env_file=str(workdir["root"] / "no.env"), data_dir=str(workdir["data"]),
@@ -227,7 +226,7 @@ def test_strict_cli_exits_2_on_unused(workdir, mock_gemini, capsys):
     assert cli(build_graph, stray, ["--strict"], app) == app.exit_unused_params
 
 
-def test_later_steps_rerun_only_if_the_upstream_result_changed(tmp_path, sample_data, mock_gemini):
+def test_later_steps_rerun_only_if_the_upstream_result_changed(tmp_path, sample_data, mock_llm):
     from pipeline.cache import Cache
     from pipeline.llm import RateLimiter
     from pipeline.runtime import Runtime
@@ -253,7 +252,7 @@ def test_later_steps_rerun_only_if_the_upstream_result_changed(tmp_path, sample_
     record = json.loads(entry.read_text())
     record["result"]["text"] += "\nnew line"
     entry.write_text(json.dumps(record))
-    mock_gemini.answers = [(t + "\nnew line", a) if t in record["result"]["text"] else (t, a)
-                           for t, a in mock_gemini.answers]
+    mock_llm.answers = [(t + "\nnew line", a) if t in record["result"]["text"] else (t, a)
+                           for t, a in mock_llm.answers]
     # lines reads the new text, finds the same lines: check is not run again
     assert run() == {"parse": "hit", "dates": "miss", "amounts": "miss", "lines": "miss", "check": "hit"}
