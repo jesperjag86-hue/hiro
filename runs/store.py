@@ -73,6 +73,15 @@ def now() -> datetime:
     return datetime.now(UTC)
 
 
+def iso_ms(value: datetime | None) -> str | None:
+    """Like iso(), to the millisecond."""
+    if value is None:
+        return None
+    if value.tzinfo is None:  # SQLite returns naive datetimes: they are UTC
+        value = value.replace(tzinfo=UTC)
+    return value.astimezone(UTC).isoformat(timespec="milliseconds")
+
+
 def iso(value: datetime | None) -> str | None:
     if value is None:
         return None
@@ -475,6 +484,33 @@ class RunStore:
             ).scalar()
         run = found[0]
         return Run(**{**run.__dict__, "answer": answer})
+
+    def reads_for_flow(self, run_id: str) -> list[dict[str, Any]]:
+        """Every read of a run, oldest first, with its settings and the pipeline's whole answer
+        (each step's start, time, cache and tokens): the run's flow (runs/flow.py)."""
+        t = self.t
+        with self.engine.connect() as c:
+            rows = c.execute(
+                select(t.reads.c.number, t.reads.c.started_at, t.reads.c.finished_at, t.reads.c.outcome,
+                       t.reads.c.settings_hash, t.reads.c.settings, t.reads.c.answer, t.reads.c.result, t.reads.c.error)
+                .where(t.reads.c.run_id == run_id).order_by(t.reads.c.number)
+            ).mappings().all()
+        return [{**r, "started_at": iso_ms(r["started_at"]), "finished_at": iso_ms(r["finished_at"])} for r in rows]
+
+    def flow_times(self, run_id: str) -> dict[str, Any]:
+        """When the run arrived and was stored, and its corrections, to the millisecond (the
+        flow puts them in order with the pipeline's steps; the rest of the API uses seconds)."""
+        t = self.t
+        with self.engine.connect() as c:
+            run = c.execute(select(t.runs.c.created_at, t.runs.c.stored_at).where(t.runs.c.id == run_id)).first()
+            rows = c.execute(select(t.corrections).where(t.corrections.c.run_id == run_id)
+                             .order_by(t.corrections.c.n)).mappings().all()
+        return {
+            "created_at": iso_ms(run[0]) if run else None,
+            "stored_at": iso_ms(run[1]) if run else None,
+            "corrections": [{"field": r["field"], "read_value": r["read_value"], "new_value": r["new_value"],
+                             "corrected_by": r["corrected_by"], "corrected_at": iso_ms(r["corrected_at"])} for r in rows],
+        }
 
     def latest(self, limit: int = 100, mail_id: str | None = None, pdf_sha256: str | None = None) -> list[Run]:
         """The latest runs; only those from one mail, or of one PDF (every time it was received)."""

@@ -4,6 +4,7 @@ For the web page (through its nginx, at /api/...; no login):
     GET  /api/info                      the app name and Horizon's address (for "← Horizon")
     GET  /api/runs[?mail=<mail id>|?pdf=<SHA-256>]   the latest runs; from one mail; of one PDF
     GET  /api/runs/<id>                 one run (what a card on Horizon's board links to)
+    GET  /api/runs/<id>/flow            its way through the system, for Horizon's "Show the flow"
     GET  /api/runs/<id>/pdf             its PDF
     POST /api/runs/<id>/store           the result is checked: Horizon moves the card to Completed;
                                         a premium invoice's premiums become next year's "last year"
@@ -40,6 +41,7 @@ from urllib.parse import quote
 from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import Response
 
+from .flow import build_flow
 from .horizon import Horizon, Send, urllib_send
 from .multipart import parse_form
 from .reading import PipelineClient, Read
@@ -234,6 +236,13 @@ def create_service(
     def runs(mail: str | None = None, pdf: str | None = None) -> dict[str, Any]:
         """?mail=<mail id>: the runs from one mail. ?pdf=<SHA-256>: every run of one PDF."""
         return {"runs": [r.to_json() for r in store.latest(mail_id=mail, pdf_sha256=pdf)]}
+
+    @api.get("/api/runs/{run_id}/flow")
+    def run_flow(run_id: str) -> dict[str, Any]:
+        """The run's way through the system, oldest first: received, each read and step (which LLM,
+        how long, tokens), corrections, stored. Horizon's "Show the flow" asks for it."""
+        r = found(run_id)
+        return build_flow("HIRO", r, store.reads_for_flow(r.id), store.flow_times(r.id), "Stored")
 
     @api.get("/api/runs/{run_id}")
     def run(run_id: str, by: str = "") -> dict[str, Any]:

@@ -40,6 +40,7 @@ class StepReport(BaseModel):
     """One step of the pipeline for this invoice (see pipeline/cached.py)."""
 
     status: str
+    started_at: str | None = None  # when the step started (UTC, ISO 8601)
     cache: str | None = None
     key: str | None = None
     seconds: float | None = None

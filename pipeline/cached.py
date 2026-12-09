@@ -58,6 +58,7 @@ class Step:
         rt = get_runtime(config)
         started = time.perf_counter()
         envelope: dict[str, Any] = {
+            "started_at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),  # for the run's flow
             "status": "ok",
             "key": None,
             "cache": None,

@@ -145,7 +145,7 @@ def handoff(state: dict[str, Any], config: RunnableConfig) -> dict[str, Any]:
 
 
 def node_report(envelopes: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """Per step: status, cache hit/miss, key, timing, tokens, params read, error."""
-    keep = ("status", "cache", "key", "seconds", "input_tokens", "output_tokens",
+    """Per step: status, when it started, cache hit/miss, key, timing, tokens, params read, error."""
+    keep = ("status", "started_at", "cache", "key", "seconds", "input_tokens", "output_tokens",
             "used_params", "error", "cache_path")
     return {name: {k: e[k] for k in keep if e.get(k) is not None} for name, e in envelopes.items()}
