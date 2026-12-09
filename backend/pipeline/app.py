@@ -26,7 +26,7 @@ type GraphBuilder = Callable[[PipelineConfig], Any]
 class AppSettings:
     """CLI defaults and exit codes."""
 
-    env_file: str = ".env"
+    env_file: str = "../deploy/docker/.env"  # from backend/
     data_dir: str = ".data"
     runs_dir: str = ".run"
     cache_dir: str = ".cache"

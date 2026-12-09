@@ -5,6 +5,11 @@
 Hyperparameters live in hyperparams.py. This file wires the graph.
 """
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # hyperparams.py is in the project root
+
 from langgraph.graph import END, START, StateGraph
 
 import hyperparams

@@ -23,4 +23,5 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = [".", ".."]  # hyperparams.py is in the project root
 filterwarnings = ["ignore::DeprecationWarning"]

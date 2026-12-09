@@ -1,0 +1,12 @@
+# The image is built from the project root (docker build -f backend/Dockerfile .). Only what
+# the image needs is sent to Docker: never .env, data, caches or tests.
+*
+!hyperparams.py
+!backend/main.py
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/pipeline
+!backend/runs
+!backend/dummy_data
+**/__pycache__
+**/.pytest_cache

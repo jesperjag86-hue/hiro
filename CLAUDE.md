@@ -1,5 +1,7 @@
 # Invoice pipeline: rules for coding agents
 
+- Layout: `hyperparams.py` in the project root; all other Python in `backend/` (`main.py`, `pipeline/`, `runs/`, `dummy_data/`, `tests/`, `pyproject.toml`, `Dockerfile`); `frontend/`; `deploy/docker/` (`compose.yaml`, `.env`). Paths below are inside `backend/` unless they say otherwise. Run Python through `make` (it runs in `backend/` with the root on PYTHONPATH).
+
 - All hyperparameter values live in `hyperparams.py` (root folder) and nowhere else. Never hard-code a model or setting in node code; read it from the node's params.
 - The cache key is a step's hyperparameters + its input only. After changing a step's code, delete its cache folder (`.cache/<step>/`) so old results are not reused (see README, "When does a step run again?").
 - Never edit files in `.cache/` by hand. Delete a folder if an entry must go.

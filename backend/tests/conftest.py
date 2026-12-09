@@ -153,7 +153,7 @@ def no_api_keys(monkeypatch):
 
 @pytest.fixture
 def repo_root() -> Path:
-    return Path(__file__).resolve().parent.parent
+    return Path(__file__).resolve().parents[2]  # the project root (backend/tests/conftest.py)
 
 
 @pytest.fixture(scope="session")

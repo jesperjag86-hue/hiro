@@ -1,3 +1,5 @@
+# Built from the project root (hyperparams.py is there): docker build -f backend/Dockerfile .
+# In the image everything sits together in /app, as before.
 # Invoice pipeline as an HTTP API: POST a PDF to /invoices, get the extracted invoice.
 # Stateless: a request reads and writes no files (PDF in memory, no cache, no
 # run folder, keys from environment variables). Run it with a read-only filesystem.
@@ -14,13 +16,13 @@ ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never \
 WORKDIR /app
 
 # Dependencies first, so code changes do not reinstall them.
-COPY pyproject.toml uv.lock ./
+COPY backend/pyproject.toml backend/uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
-COPY main.py hyperparams.py ./
-COPY pipeline ./pipeline
-COPY runs ./runs
-COPY dummy_data ./dummy_data
+COPY hyperparams.py backend/main.py ./
+COPY backend/pipeline ./pipeline
+COPY backend/runs ./runs
+COPY backend/dummy_data ./dummy_data
 # Bytecode is compiled now, so Python never tries to write __pycache__ at runtime.
 RUN python -m compileall -q main.py hyperparams.py pipeline runs dummy_data
 

@@ -4,13 +4,31 @@ Parses invoice PDFs, extracts invoice/due dates and net/VAT/total and, on insura
 
 See `Plan Coding agent for an AI app dev and deploy pipeline.md` for the design.
 
+## Layout
+
+Like Horizon's: one folder per part, and only what you edit most in the root.
+
+```
+README.md  Makefile  CLAUDE.md
+hyperparams.py      every setting of the pipeline (models, prompts, rules): edit here
+backend/            the Python: main.py (the graph), pipeline/, runs/ (the run service), dummy_data/, tests/,
+                    pyproject.toml, Dockerfile (built from the root: docker build -f backend/Dockerfile .)
+frontend/           the web page
+deploy/docker/      compose.yaml, and .env with the keys (copy .env.example)
+
+```
+
+`make` runs everything from the right folder; Python runs in `backend/` with the root on its path,
+so `import hyperparams` finds `hyperparams.py`. Data, runs and the cache are in `backend/.data`,
+`backend/.run` and `backend/.cache`.
+
 ## Quick start
 
 ```bash
-uv sync
-uv run pytest
-uv run python main.py                        # LlamaParse + Groq (LLAMA_CLOUD_API_KEY and GROQ_API_KEY in .env)
-uv run python main.py --strict               # exit 2 if any hyperparameter went unused
+make install
+make test-py
+make run                        # LlamaParse + Groq (LLAMA_CLOUD_API_KEY and GROQ_API_KEY in .env)
+make run ARGS=--strict               # exit 2 if any hyperparameter went unused
 ```
 
 Run it twice: the second run is 100% cache hits and makes no LlamaParse or LLM calls. Tests never call an API: they parse locally and use fakes.
@@ -20,8 +38,8 @@ Run it twice: the second run is 100% cache hits and makes no LlamaParse or LLM c
 `.data/` is not in the repository. To create the 12 synthetic (fictional) sample invoices:
 
 ```bash
-uv run python -m dummy_data               # all 12 into .data/ (3 simple, 6 realistic-looking, 3 insurance)
-uv run python -m dummy_data --json-only   # only the answer files, existing PDFs untouched
+make samples               # all 12 into .data/ (3 simple, 6 realistic-looking, 3 insurance)
+make samples ARGS=--json-only   # only the answer files, existing PDFs untouched
 ```
 
 Everything that creates dummy data lives in `dummy_data/` (`basic.py`, `realistic.py`, `insurance.py`, `answers.py`); it is not part of the pipeline and not in the Docker image.
@@ -84,7 +102,7 @@ The rules start as **examples**: UK Insurance Premium Tax 12 % and Danish damage
 
 ## Accuracy (development runs)
 
-`uv run python main.py` adds two evaluation nodes to the graph (`pipeline/evaluate.py`): `evaluate` after `handoff` in every invoice branch compares the result with `<name>.json` next to the PDF and writes `eval.json` into the invoice's run folder; `score` after all branches computes accuracy per key. The keys compared are the keys in the answer file, each against the same key in the result's `values` (in `handoff.json`); no list of keys lives in the code, so adding a key to the answer files adds it to the score. Values are compared by type: numbers within 0.01, text ignoring surrounding spaces and upper/lower case, true/false exactly, objects by the answer's keys and lists item by item; a key missing from the result counts as wrong, and result keys the answer file does not have are listed as `not_checked` in `eval.json`. Invoices without an answer file are not scored.
+`make run` adds two evaluation nodes to the graph (`pipeline/evaluate.py`): `evaluate` after `handoff` in every invoice branch compares the result with `<name>.json` next to the PDF and writes `eval.json` into the invoice's run folder; `score` after all branches computes accuracy per key. The keys compared are the keys in the answer file, each against the same key in the result's `values` (in `handoff.json`); no list of keys lives in the code, so adding a key to the answer files adds it to the score. Values are compared by type: numbers within 0.01, text ignoring surrounding spaces and upper/lower case, true/false exactly, objects by the answer's keys and lists item by item; a key missing from the result counts as wrong, and result keys the answer file does not have are listed as `not_checked` in `eval.json`. Invoices without an answer file are not scored.
 
 The result is printed (`Accuracy: all keys right: 8/9 invoices | invoice_date 9/9 | net 8/9 | ...`), stored in `run.json` (`score`, `evaluations`) next to the hyperparameters and their hashes, and shown in `summary.md` (a `correct` column per PDF, e.g. `5/6 (wrong: net)`, and a per-key table). The Docker server builds the graph without these nodes (`build_graph(cfg)`; the CLI uses `build_graph(cfg, evaluate=True)`).
 
@@ -205,7 +223,7 @@ The web page shows the same per run: every read with its settings hash and resul
 
 HIRO stores the card number from Horizon's answer whenever it creates or updates the card; runs made before that get it from Horizon when the service starts. A column added in a newer version (like this one) is added to an existing database on start, keeping its data.
 
-**Where it runs:** PostgreSQL in Docker (`hiro-db`, data in the `hiro-db-data` volume) and on Azure; SQLite for the tests and `make dev-runs` (the same code, SQLAlchemy). `DATABASE_URL` decides. The tables are created on start when missing and never dropped; new nullable columns are added to an existing database. Other changes to existing tables are migrations: numbered steps in `migrations()` in `runs/store.py`, each run once per database (`schema_version`) on start; a new database starts at the latest version. Migration 1 turned `result` from a line of text into JSON (`{"summary": …}`). The tests run on SQLite; `TEST_DATABASE_URL=postgresql://…/hiro_test uv run pytest tests/test_runs.py` also runs them on PostgreSQL (it empties that database: never point it at real data).
+**Where it runs:** PostgreSQL in Docker (`hiro-db`, data in the `hiro-db-data` volume) and on Azure; SQLite for the tests and `make dev-runs` (the same code, SQLAlchemy). `DATABASE_URL` decides. The tables are created on start when missing and never dropped; new nullable columns are added to an existing database. Other changes to existing tables are migrations: numbered steps in `migrations()` in `runs/store.py`, each run once per database (`schema_version`) on start; a new database starts at the latest version. Migration 1 turned `result` from a line of text into JSON (`{"summary": …}`). The tests run on SQLite; `TEST_DATABASE_URL=postgresql://…/hiro_test make test-py tests/test_runs.py` also runs them on PostgreSQL (it empties that database: never point it at real data).
 
 ### On Azure
 
@@ -236,7 +254,7 @@ docker run --read-only -p 8080:8000 --env-file .env invoice-pipeline
 - Bodies over 25 MB or that are not PDFs are refused (413 / 400).
 - The service uses the configuration in `hyperparams.py`; rebuild the image after changing it.
 - Keys are never baked into the image (`.dockerignore` excludes `.env`, invoices and outputs).
-- The CLI (`uv run python main.py`) still reads `.env`, writes readable run folders and uses the cache.
+- The CLI (`make run`) still reads `.env`, writes readable run folders and uses the cache.
 
 ## API keys (.env)
 

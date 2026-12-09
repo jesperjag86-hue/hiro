@@ -7,7 +7,9 @@ name: invoice-pipeline
 
 services:
   hiro-pipeline:
-    build: .
+    build:
+      context: ../..   # the project root: hyperparams.py and backend/
+      dockerfile: backend/Dockerfile
     image: invoice-pipeline-api
     env_file: .env          # LLAMA_CLOUD_API_KEY, LLAMA_CLOUD_BASE_URL, GEMINI_API_KEY
     read_only: true         # requests read and write no files; nothing can be stored
@@ -35,7 +37,9 @@ services:
   # Keeps the runs (runs/), in hiro-db. Standalone it has no Horizon and no mailbox,
   # so /runs stays empty; inside Horizon the mail handler hands it the invoices.
   hiro-runs:
-    build: .
+    build:
+      context: ../..   # the project root: hyperparams.py and backend/
+      dockerfile: backend/Dockerfile
     image: invoice-pipeline-api
     entrypoint: ["python", "-m", "runs"]
     environment:
@@ -60,7 +64,7 @@ services:
     restart: unless-stopped
 
   hiro-web:
-    build: ./frontend
+    build: ../../frontend
     image: invoice-pipeline-web
     ports:
       - "${PORT:-8080}:8080"   # 8000 is used by another project on this machine
