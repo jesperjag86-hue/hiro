@@ -16,6 +16,10 @@ class RunServiceSettings:
     # HIRO's database: the PDFs, runs and reads (runs/store.py). PostgreSQL in Docker and
     # on Azure (postgresql://user:password@host:5432/hiro?sslmode=require); SQLite locally.
     database_url: str = "sqlite:///.runs-data/runs.db"
+    # The database password, kept out of DATABASE_URL: from DATABASE_PASSWORD or, if that is
+    # not set, HIRO_DB_PASSWORD (this project's .env, which Horizon passes to the container).
+    # Added to a PostgreSQL DATABASE_URL that has no password of its own.
+    database_password: str = ""
     host: str = "127.0.0.1"
     port: int = 8011  # locally (make dev-runs); 8001 in Docker
     # How browsers reach the web page; each run's link on Horizon's board starts with it.
@@ -45,9 +49,20 @@ class RunServiceSettings:
         """The link on the run's card in Horizon."""
         return f"{self.public_url.rstrip('/')}/runs/{run_id}"
 
+    def database(self) -> str:
+        """DATABASE_URL with the password filled in (when it has none of its own)."""
+        from sqlalchemy.engine import make_url
+
+        url = make_url(self.database_url)
+        if not self.database_password or url.password or url.get_backend_name() != "postgresql":
+            return self.database_url
+        return url.set(password=self.database_password).render_as_string(hide_password=False)
+
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> RunServiceSettings:
         values: dict[str, Any] = {}
+        if not env.get("DATABASE_PASSWORD") and env.get("HIRO_DB_PASSWORD"):
+            values["database_password"] = env["HIRO_DB_PASSWORD"]
         for f in fields(cls):
             raw = env.get(f.name.upper())
             if raw is None or raw == "":

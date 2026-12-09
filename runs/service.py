@@ -61,7 +61,7 @@ def create_service(
     hippo_lookup: Lookup | None = None,  # tests: a fake HIPPO
 ) -> FastAPI:
     log = logging.getLogger("hiro.runs")
-    store = RunStore(settings.database_url)
+    store = RunStore(settings.database())
     index = PremiumIndexDefaults()
     store.add_insurers(index.insurers, index.index_year)  # new insurers only: ranges set by hand are kept
     if settings.demo_mode:  # the sample premium invoices' policies, so the demo shows the check

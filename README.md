@@ -169,7 +169,7 @@ Everything HIRO does is kept in one database (`runs/store.py`), so the result of
 
 The pipeline puts the settings in every answer (`settings`: `hash` and `params`, `pipeline/server.py`), so each read records exactly which hyperparameters produced it.
 
-**Looking things up** (inside Horizon: `make hiro-db` there, or any PostgreSQL client on `localhost:5433`, user `hiro`, database `hiro`, password `HIRO_DB_PASSWORD` in Horizon's `deploy/docker/.env`):
+**Looking things up** (inside Horizon: `make hiro-db` there, or any PostgreSQL client on `localhost:5433`, user `hiro`, database `hiro`, password `HIRO_DB_PASSWORD` in this project's `.env`):
 
 ```sql
 -- set an insurer's real indexation for 2026 -> 2027
