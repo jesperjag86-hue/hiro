@@ -4,7 +4,7 @@ import { editorName } from "../editor";
 import { formatValue, formatWhen, label } from "../format";
 import { correctRun, letterSent, type Correction, type Run } from "../runs";
 
-/** The values an employee can correct (runs/corrections.py, CorrectionRules). */
+/** The values an employee can correct (invoices/corrections.py, CorrectionRules). */
 const FIELDS = [
   "invoice_date",
   "due_date",

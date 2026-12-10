@@ -20,7 +20,7 @@ export interface CheckedLine {
 /** The values the lines table and the lamp show instead of the plain values table. */
 export const LINE_KEYS = ["lines", "lines_total", "difference", "adds_up"];
 
-/** Where a check is calculated, below it (the checks list: backend/runs/checks/__init__.py). */
+/** Where a check is calculated, below it (the checks list: backend/invoices/checks/__init__.py). */
 export function CheckSource({ source }: { source: string }) {
   return (
     <span className="check-source" title="Where this check is calculated">
@@ -71,7 +71,7 @@ export function IndexLamp({ check }: { check?: PremiumCheck | null }) {
       <p className="lamp-row lamp-none" role="status">
         <span className="lamp lamp-off" aria-hidden="true" />
         Premium index: {check.note}
-        <CheckSource source="backend/runs/premiums.py · check_premiums" />
+        <CheckSource source="backend/invoices/premiums.py · check_premiums" />
       </p>
     );
   }
@@ -83,7 +83,7 @@ export function IndexLamp({ check }: { check?: PremiumCheck | null }) {
     <p className={`lamp-row ${check.ok ? "lamp-ok" : "lamp-bad"}`} role="status" aria-label={text}>
       <span className={`lamp ${check.ok ? "lamp-on-green" : "lamp-on-red"}`} aria-hidden="true" />
       {text}
-      <CheckSource source="backend/runs/premiums.py · check_premiums" />
+      <CheckSource source="backend/invoices/premiums.py · check_premiums" />
     </p>
   );
 }

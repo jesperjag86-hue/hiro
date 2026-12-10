@@ -48,11 +48,11 @@ describe("the checks panel", () => {
   it("shows where each check is calculated, as the backend says", () => {
     const withSource: Checks = {
       ...CHECKS,
-      policy: { ...CHECKS.policy, label: "Policy in HIPPO", source: "backend/runs/checks/policy.py · check_policy" },
+      policy: { ...CHECKS.policy, label: "Policy in HIPPO", source: "backend/invoices/checks/policy.py · check_policy" },
     };
     render(<ChecksPanel checks={withSource} lines={[]} />);
     const policy = screen.getAllByRole("row").find((r) => r.textContent?.includes("Policy in HIPPO"))!;
-    expect(within(policy).getByText("backend/runs/checks/policy.py · check_policy")).toBeTruthy();
+    expect(within(policy).getByText("backend/invoices/checks/policy.py · check_policy")).toBeTruthy();
     const tax = screen.getAllByRole("row").find((r) => r.textContent?.includes("Tax"))!;
     expect(tax.querySelector(".check-source")).toBeNull(); // a run stored before: no source, its own label
   });

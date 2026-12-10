@@ -11,7 +11,7 @@ COMPOSE := docker compose -f deploy/docker/compose.yaml
 PY := cd backend && PYTHONPATH=$(CURDIR) uv run
 
 .DEFAULT_GOAL := help
-.PHONY: help install up down restart build logs logs-api logs-web logs-runs ps open dev-runs \
+.PHONY: help install up down restart build logs logs-api logs-runs ps open dev-runs \
         test test-py test-web dev-api dev-web run samples clean clean-cache clean-runs
 
 help: ## Show this list
@@ -38,10 +38,7 @@ logs: ## Follow the logs of all containers
 logs-api: ## Follow the pipeline API logs
 	$(COMPOSE) logs -f hiro-pipeline
 
-logs-web: ## Follow the web (nginx) logs
-	$(COMPOSE) logs -f hiro-web
-
-logs-runs: ## Follow the run service logs
+logs-runs: ## Follow the service's logs (with the web page)
 	$(COMPOSE) logs -f hiro-runs
 
 ps: ## Show the containers and their health
@@ -73,7 +70,7 @@ dev-web: ## Run the web page with hot reload on :5180 (needs `make dev-api`)
 	cd frontend && npm run dev -- --port $(WEB_DEV_PORT) --strictPort
 
 dev-runs: ## Run the run service locally on :8011 (reads with `make dev-api`; data in .runs-data/)
-	$(PY) python -m runs
+	$(PY) python -m service
 
 run: ## Run the pipeline on .data/ (CLI, writes .run/, uses .cache/)
 	$(PY) python main.py $(ARGS)

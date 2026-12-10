@@ -3,6 +3,7 @@ name = "invoice-pipeline"
 version = "0.1.0"
 requires-python = ">=3.14"
 dependencies = [
+    "alembic>=1.20.1",
     "anthropic>=2.17.0",
     "fastapi>=0.165.2",
     "google-genai>=3.7.0",
@@ -18,7 +19,9 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "jsonschema>=4.26.0",
     "pytest>=9.2.0",
+    "pyyaml>=6.0.4",
 ]
 
 [tool.pytest.ini_options]

@@ -420,7 +420,7 @@ def make_insurance(data_dir: Path, specs: list[InsuranceInvoiceSpec] | None = No
 
 def last_year_premiums(specs: list[InsuranceInvoiceSpec] | None = None) -> list[dict]:
     """Last year's (2026) premium for every policy on the sample invoices, for the premium
-    index check (runs/premiums.py). Most rose within their insurer's index range (green);
+    index check (invoices/premiums.py). Most rose within their insurer's index range (green);
     one of Länsförsäkringar's trucks rose 12 % (red), so that invoice shows a red lamp.
     Länsförsäkringar also billed a third truck last year that is not on this year's invoice,
     so the check of policies missing since last year has one to show."""

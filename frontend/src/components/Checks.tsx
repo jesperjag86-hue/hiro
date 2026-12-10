@@ -3,7 +3,7 @@ import { formatValue, label } from "../format";
 import type { Check, CheckStatus, Checks } from "../runs";
 
 /** The checks in page order, with their labels for runs stored before the backend sent them
- * (the backend's list is runs/checks/__init__.py, CHECKS). */
+ * (the backend's list is invoices/checks/__init__.py, CHECKS). */
 const NAMES: [keyof Omit<Checks, "status">, string][] = [
   ["duplicate", "Duplicate"],
   ["payment", "Payment account"],

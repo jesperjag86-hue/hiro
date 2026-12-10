@@ -102,7 +102,11 @@ def cli(
 
     cfg = load_config(hyperparams)
     if args.serve:
+        from production import refuse_unsafe, services_in
+
         from .server import create_app, require_read_only_filesystem, serve
+
+        refuse_unsafe(os.environ, services=services_in(cfg))  # HORIZON_ENV=prod: approved services only
 
         if args.require_read_only:
             require_read_only_filesystem()

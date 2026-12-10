@@ -1,4 +1,4 @@
-// Runs: the invoices HIRO keeps (the run service, runs/ in this project). Inside
+// Runs: the invoices HIRO keeps (the service, backend/service/ in this project). Inside
 // Horizon each card on the board links to /runs/<run id>. nginx sends /api/runs
 // and /api/info to the run service (frontend/nginx.conf). No login.
 
@@ -25,7 +25,7 @@ export interface RunResult {
   checks?: Checks | null; // the checks when it was read (the run page shows them as they are now)
 }
 
-/** One policy line compared with last year's premium (runs/premiums.py). */
+/** One policy line compared with last year's premium (invoices/premiums.py). */
 export interface PremiumLine {
   line: number; // its place in values.lines
   policy_number: string;
@@ -116,7 +116,7 @@ export interface Run {
   corrected?: Corrected | null; // the values with the corrections on top; null: none
   letter_draft?: LetterDraft | null; // premiums outside the index: a letter to the policyholder
   letters?: SentLetter[];
-  checks?: Checks | null; // the checks now (runs/checks/, one file per check)
+  checks?: Checks | null; // the checks now (invoices/checks/, one file per check)
   card_line?: string | null; // the line on Horizon's card now
 }
 
@@ -126,8 +126,8 @@ export type CheckStatus = "ok" | "bad" | "warn" | "none";
 export interface Check {
   status: CheckStatus;
   note: string;
-  label?: string; // its name on the page (runs/checks/__init__.py, CHECKS)
-  source?: string; // where it is calculated: "backend/runs/checks/policy.py · check_policy"
+  label?: string; // its name on the page (invoices/checks/__init__.py, CHECKS)
+  source?: string; // where it is calculated: "backend/invoices/checks/policy.py · check_policy"
   [detail: string]: unknown;
 }
 
@@ -168,7 +168,7 @@ export interface Rules {
   changes: PremiumChange[];
 }
 
-/** A value an employee corrected (runs/corrections.py). field: "total", "lines.3.premium". */
+/** A value an employee corrected (invoices/corrections.py). field: "total", "lines.3.premium". */
 export interface Correction {
   read_number: number;
   field: string;

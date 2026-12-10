@@ -791,7 +791,7 @@ input.wide-input {
   }
 }
 
-/* ---- where a check is calculated (runs/checks/) ---- */
+/* ---- where a check is calculated (backend/invoices/checks/) ---- */
 p.check-source {
   margin: 2px 0 0;
 }

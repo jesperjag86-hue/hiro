@@ -11,7 +11,10 @@ Like Horizon's: one folder per part, and only what you edit most in the root.
 ```
 README.md  Makefile  CLAUDE.md
 hyperparams.py      every setting of the pipeline (models, prompts, rules): edit here
-backend/            the Python: main.py (the graph), pipeline/, runs/ (the run service), dummy_data/, tests/,
+backend/            the Python: main.py (the graph), pipeline/ (reads one PDF), dummy_data/, tests/,
+                      service/ (the API and background loop), integrations/ (Horizon, HIPPO, the pipeline API),
+                      invoices/ (checks, corrections, premiums, letters, storing), database/ (tables,
+                      migrations, the run_results view, the queries),
                     pyproject.toml, Dockerfile (built from the root: docker build -f backend/Dockerfile .)
 frontend/           the web page
 deploy/docker/      compose.yaml, and .env with the keys (copy .env.example)
@@ -61,7 +64,7 @@ Three sample invoices (`dummy_data/insurance.py`), issued by real insurers so th
 
 ### The premium index: did each premium rise within the insurer's indexation?
 
-HIRO keeps a table of insurers with **how much a premium may rise from 2026 to 2027** (a range: lowest and highest increase in percent), and **last year's premium for each policy**. When a premium invoice is read, the run service (`runs/premiums.py`) compares every policy line with last year's premium for the same insurer and policy number:
+HIRO keeps a table of insurers with **how much a premium may rise from 2026 to 2027** (a range: lowest and highest increase in percent), and **last year's premium for each policy**. When a premium invoice is read, the run service (`invoices/premiums.py`) compares every policy line with last year's premium for the same insurer and policy number:
 
 - **green**: the increase lies within the insurer's range; **red**: it does not (above or below). Fees, discounts and lines without a policy number are not checked.
 - The invoice is green when every checked policy is within, red when one is not. Red adds "*n* premiums rose outside *insurer*'s index. Needs a manual check." to the card's line in Horizon.
@@ -69,7 +72,7 @@ HIRO keeps a table of insurers with **how much a premium may rise from 2026 to 2
 
 The run page shows the overall lamp and, per line, the 2026 premium and the increase with a lamp; the runs list has an **Index** column; **`/premiums`** lists the insurers' ranges and last year's premiums. The check is stored with the read (`result.premium_check`), so it shows what was known at the time; **Read again** checks again against the tables now.
 
-The insurers (Tryg, Topdanmark, Codan, Alm. Brand, Gjensidige, If, Länsförsäkringar, Folksam, Trygg-Hansa, Aviva, AXA, Allianz, Zurich, RSA, Hiscox) start with **example ranges, not their published indexation**: set the real figures from each insurer's renewal or indexation notice on the `/premiums` page (or in the `insurers` table) (`PremiumIndexDefaults` in `runs/premiums.py` only fills a new database, and never changes a row that is there). In demo mode the run service stores the sample invoices' 2026 premiums (`last_year_premiums()` in `dummy_data/insurance.py`): Tryg and Aviva rose within their range (green), one of Länsförsäkringar's trucks rose 12 % (red).
+The insurers (Tryg, Topdanmark, Codan, Alm. Brand, Gjensidige, If, Länsförsäkringar, Folksam, Trygg-Hansa, Aviva, AXA, Allianz, Zurich, RSA, Hiscox) start with **example ranges, not their published indexation**: set the real figures from each insurer's renewal or indexation notice on the `/premiums` page (or in the `insurers` table) (`PremiumIndexDefaults` in `invoices/premiums.py` only fills a new database, and never changes a row that is there). In demo mode the run service stores the sample invoices' 2026 premiums (`last_year_premiums()` in `dummy_data/insurance.py`): Tryg and Aviva rose within their range (green), one of Länsförsäkringar's trucks rose 12 % (red).
 
 First real run (LlamaParse fast tier, Gemini Flash Lite): every amount, date, policy number, cover, period and payment detail right, and all three add up. Two text details differ: the UK policyholder's name, which the fast parser mixes with the block next to it, and on the Swedish invoice whether "lastbil" belongs to the cover or to the vehicle.
 
@@ -78,29 +81,29 @@ First real run (LlamaParse fast tier, Gemini Flash Lite): every amount, date, po
 HIRO has no login: **Your name** at the top of each page says who is working (a link from Horizon fills it in from `?demo_user=`). It goes with every change below, and with **Store** (Horizon's card then says who completed it).
 
 - **Correct values** (run page, while the result is ready to store): every value and, per line, policy number, premium, tax and amount. A correction never changes the read: it is its own row (`corrections`: the value read, the new value, who, when), and the page, the premium index check and Horizon's card use the values with the corrections on top. The lines' sums are worked out again. **Read again** starts from a new read. The runs page shows the **accuracy per field**: of the stored invoices, how many needed a correction of that value (`GET /api/accuracy`).
-- **Letter to the policyholder** (run page, when the index lamp is red): a draft in the insurer's language (Danish, Swedish, else English) naming each policy that rose outside the index, last year's and this year's premium and the increase, and that the broker is taking it up with the insurer. The employee edits it, sends it from their own mail program (**Copy** or **Open in mail program**) and presses **Mark as sent**; HIRO keeps the text as sent (`customer_letters`). HIRO never mails a customer by itself. The draft is a template (`runs/letters.py`), not an LLM.
+- **Letter to the policyholder** (run page, when the index lamp is red): a draft in the insurer's language (Danish, Swedish, else English) naming each policy that rose outside the index, last year's and this year's premium and the increase, and that the broker is taking it up with the insurer. The employee edits it, sends it from their own mail program (**Copy** or **Open in mail program**) and presses **Mark as sent**; HIRO keeps the text as sent (`customer_letters`). HIRO never mails a customer by itself. The draft is a template (`invoices/letters.py`), not an LLM.
 - **The index fills itself**: storing a premium invoice keeps its premiums (as corrected) as "last year's premium" for the year it covers, so next year's invoice is checked against them (`last_year_premiums`, with the run in `source_run_id`).
 - **Editing the index** (`/premiums`): change an insurer's range, add an insurer, add, change or delete a premium. Every change, here or from a stored invoice, is in **Changes** (`premium_changes`: what, old and new value, who, when, from where).
 
 ## The checks of every invoice
 
-After each read the run service checks the invoice (`runs/checks.py`); the run page shows a **Checks** panel with a lamp per check (green ok, red needs a person, amber look at it, grey not checked, with why), the runs list a **Checks** and a **Due** column, and the line on Horizon's card says what needs a person. Corrections are checked again.
+After each read the service checks the invoice (`backend/invoices/checks/`); the run page shows a **Checks** panel with a lamp per check (green ok, red needs a person, amber look at it, grey not checked, with why), the runs list a **Checks** and a **Due** column, and the line on Horizon's card says what needs a person. Corrections are checked again.
 
-**Where each check is calculated.** One file per check, named after it, in `backend/runs/checks/`; the run page shows the file and function under each check.
+**Where each check is calculated.** One file per check, named after it, in `backend/invoices/checks/`; the run page shows the file and function under each check.
 
 | On the run page | File | Function |
 |---|---|---|
-| Duplicate | `backend/runs/checks/duplicate.py` | `check_duplicate` |
-| Payment account | `backend/runs/checks/payment.py` | `check_payment` |
-| Policy in HIPPO | `backend/runs/checks/policy.py` | `check_policy` |
-| Tax | `backend/runs/checks/tax.py` | `check_tax` |
-| Commission | `backend/runs/checks/commission.py` | `check_commission` |
-| Policies since last year | `backend/runs/checks/policies.py` | `check_policies` |
-| Payment date | `backend/runs/checks/due.py` | `check_due` |
+| Duplicate | `backend/invoices/checks/duplicate.py` | `check_duplicate` |
+| Payment account | `backend/invoices/checks/payment.py` | `check_payment` |
+| Policy in HIPPO | `backend/invoices/checks/policy.py` | `check_policy` |
+| Tax | `backend/invoices/checks/tax.py` | `check_tax` |
+| Commission | `backend/invoices/checks/commission.py` | `check_commission` |
+| Policies since last year | `backend/invoices/checks/policies.py` | `check_policies` |
+| Payment date | `backend/invoices/checks/due.py` | `check_due` |
 | The lines add up | `backend/pipeline/nodes/check.py` | `check_lines` |
-| Premium index | `backend/runs/premiums.py` | `check_premiums` |
+| Premium index | `backend/invoices/premiums.py` | `check_premiums` |
 
-The rules they share (tax rates, commission rates, known payment accounts, tolerances) are in `backend/runs/checks/rules.py` (`RulesDefaults`) and, as edited, on the `/rules` page. The list the page takes its labels from is `CHECKS` in `backend/runs/checks/__init__.py`: a new check is a new file there plus a line in `CHECKS`.
+The rules they share (tax rates, commission rates, known payment accounts, tolerances) are in `backend/invoices/checks/rules.py` (`RulesDefaults`) and, as edited, on the `/rules` page. The list the page takes its labels from is `CHECKS` in `backend/invoices/checks/__init__.py`: a new check is a new file there plus a line in `CHECKS`.
 
 | Check | What | Rules (on the `/rules` page) |
 |---|---|---|
@@ -131,7 +134,7 @@ docker compose up --build -d        # page on http://localhost:8080 (PORT=... to
 docker compose down                 # stop
 ```
 
-Compose runs two containers, both with a read-only filesystem: `web` (nginx serving the built app on port 8080 and forwarding `/api/*` to the API, so the browser needs no CORS) and `api` (the pipeline, only reachable from `web`). The API's response is documented at http://localhost:8080/api/openapi.json (`InvoiceResponse`).
+Compose runs the service (`hiro-runs`: the built page on port 8080, its own API, and every other `/api/*` forwarded to the pipeline, so the browser needs no CORS; `backend/service/web.py`), the pipeline (`hiro-pipeline`, only reachable from the service), the database and, once before the service, `hiro-migrate`; all with a read-only filesystem. The API's response is documented at http://localhost:8080/api/openapi.json (`InvoiceResponse`).
 
 Development with hot reload:
 
@@ -141,20 +144,20 @@ make dev-web                                       # page on http://localhost:51
 npm run test                                       # Vitest + Testing Library (API calls mocked)
 ```
 
-The page shows whatever keys the API returns in `values` and `steps`, so a new field in `InvoiceValues` appears without front-end changes. There is no login: for a cloud deployment, put the cloud's sign-in in front of the `web` container (e.g. Azure Container Apps authentication with Microsoft Entra ID).
+The page shows whatever keys the API returns in `values` and `steps`, so a new field in `InvoiceValues` appears without front-end changes. There is no login: for a cloud deployment, put the cloud's sign-in in front of the service (e.g. Azure Container Apps authentication with Microsoft Entra ID).
 
 ## Inside Horizon (HIRO)
 
 **Inside Horizon, the tables are in Horizon's one database**: database `horizon`, schema `hiro`, with the login `hiro` (password `HIRO_DB_PASSWORD` in this project's `deploy/docker/.env`), which owns only that schema and starts there. Look them up with `make hiro-db` in horizon, or `make db` there for every app's schema; Horizon's README, "The database", has the picture. Run on its own (`make up` here), the app keeps its own small database.
 
-Horizon (the AI task board) runs this project as its invoice app, HIRO. Horizon holds no HIRO code: this project reads, keeps and shows its results, and Horizon only gets a card per result (status, one line of text and a link). Horizon builds the images from this folder and starts the same three containers as `make up` here:
+Horizon (the AI task board) runs this project as its invoice app, HIRO. Horizon holds no HIRO code: this project reads, keeps and shows its results, and Horizon only gets a card per result (status, one line of text and a link). Horizon builds the images from this folder and starts the same containers as `make up` here (with Horizon's database instead of `hiro-db`):
 
 | Container | What it does |
 |---|---|
 | `hiro-pipeline` | `POST /invoices`: reads one PDF with the settings in `hyperparams.py`; stores nothing (read-only) |
-| `hiro-runs` | the run service (`runs/`, `python -m runs`): takes PDFs from Horizon's mail handler (`POST /inbox`), reads each with `hiro-pipeline`, keeps everything in `hiro-db`, and reports each run to Horizon's board. Stores nothing itself (read-only) |
-| `hiro-db` | HIRO's database (PostgreSQL): every PDF, run and read (see *HIRO's database* below) |
-| `hiro-web` | the web page and `frontend/nginx.conf`: `/api/runs` and `/api/info` go to `hiro-runs`, every other `/api/` to `hiro-pipeline` |
+| `hiro-runs` | the service (`backend/service/`, `python -m service`): takes PDFs from Horizon's mail handler (`POST /inbox`), reads each with `hiro-pipeline`, keeps everything in `hiro-db` (the PDFs in `hiro-documents`), reports each run to Horizon's board, and serves the web page with the pipeline's API under `/api` (`service/web.py`) |
+| `hiro-migrate` | once, before `hiro-runs`: `python -m database upgrade retention` (the tables to the latest revision, documents out of the database, retention) |
+| `hiro-db` | HIRO's database (PostgreSQL): every run and read (see *HIRO's database* below); the PDFs are in the volume `hiro-documents` |
 
 **One PDF, one run, one link.** Each PDF is its own run, also when one mail brings several invoices. Its id (`hiro-20261208-1a2b3c4d`) is also the task id in Horizon, and the card links to `/runs/<run id>`:
 
@@ -166,13 +169,13 @@ Horizon (the AI task board) runs this project as its invoice app, HIRO. Horizon 
 
 There is no login: anyone who can reach the page can open runs and store results (in the cloud, put a company sign-in in front, as for the upload page). Horizon's demo mode changes nothing about reading: HIRO always uses the pipeline, so without `LLAMA_CLOUD_API_KEY` and `GROQ_API_KEY` every invoice ends as "Could not read the PDF … Needs a manual check". Horizon's demo controls reach `hiro-runs` (`/demo/status`, `pause`, `resume`, `reset`) when `DEMO_MODE=true` and `DEMO_CONTROL_TOKEN` match.
 
-The run service's settings are environment variables, not hyperparameters (`runs/settings.py`: `DATABASE_URL`, `PUBLIC_URL`, `PIPELINE_URL`, `HORIZON_URL`, `HORIZON_API_KEY`, `INBOX_TOKEN`, ...). Standalone (`make up` here) it has no Horizon and no mailbox, so `/runs` stays empty.
+The run service's settings are environment variables, not hyperparameters (`service/settings.py`: `DATABASE_URL`, `PUBLIC_URL`, `PIPELINE_URL`, `HORIZON_URL`, `HORIZON_API_KEY`, `INBOX_TOKEN`, ...). Standalone (`make up` here) it has no Horizon and no mailbox, so `/runs` stays empty.
 
-Local development with hot reload: `make dev-api` (pipeline, :8010), `make dev-runs` (run service, :8011, a SQLite database in `.runs-data/`) and `make dev-web` (page, :5180). Tests: `make test` (the run service has its own, `tests/test_runs.py`, with a fake pipeline and a fake Horizon).
+Local development with hot reload: `make dev-api` (pipeline, :8010), `make dev-runs` (run service, :8011, a SQLite database in `.runs-data/`) and `make dev-web` (page, :5180). Tests: `make test` (the service's are in `tests/service/`, with a fake pipeline and a fake Horizon; `test_contracts.py` checks it against Horizon's `contracts/` when the horizon project is next to this one).
 
 ## HIRO's database
 
-Everything HIRO does is kept in one database (`runs/store.py`), so the result of every read of every PDF can be found afterwards. Nothing is overwritten: **Read again** adds a read.
+Everything HIRO does is kept in one database (`database/`), so the result of every read of every PDF can be found afterwards. Nothing is overwritten: **Read again** adds a read.
 
 | Table | One row per | Holds |
 |---|---|---|
@@ -188,7 +191,7 @@ Everything HIRO does is kept in one database (`runs/store.py`), so the result of
 | `tax_rules` | country and cover | `rate_pct` (empty: not checked), `note` |
 | `commission_rates` | insurer and cover (`*` = every) | `rate_pct` |
 | `payment_accounts` | insurer and account | the account as on the invoice, `note` |
-| `schema_version` | — | which migrations this database has had (see below) |
+| `alembic_version` | — | the revision this database is at (see below) |
 | `run_results` (view) | finished read | the invoice's values as columns (`invoice_date`, `due_date`, `currency`, `net`, `vat`, `total`) next to the run, the mail and the settings; `summary` (text) and `result` (JSON); `latest` marks each run's latest read |
 
 `result` (in `reads`, and the latest one in `runs`) is JSON (`jsonb` in PostgreSQL):
@@ -234,22 +237,28 @@ SELECT settings_hash, COUNT(*), AVG(total) FROM run_results GROUP BY settings_ha
 
 -- the full answer of one read, and the PDF
 SELECT answer FROM reads WHERE run_id = 'hiro-20261208-1a2b3c4d' AND number = 1;
-SELECT content FROM documents WHERE sha256 = '<sha256>';
+SELECT location, removed_at FROM documents WHERE sha256 = '<sha256>';   -- the PDF: in the document store
 ```
 
 The web page shows the same per run: every read with its settings hash and result, and the other runs of the same PDF. The API: `GET /api/runs?pdf=<sha256>`.
 
-HIRO stores the card number from Horizon's answer whenever it creates or updates the card; runs made before that get it from Horizon when the service starts. A column added in a newer version (like this one) is added to an existing database on start, keeping its data.
+HIRO stores the card number from Horizon's answer whenever it creates or updates the card; runs made before that get it from Horizon when the service starts. A column added in a newer version is a revision (see below), keeping the data.
 
-**Where it runs:** PostgreSQL in Docker (`hiro-db`, data in the `hiro-db-data` volume) and on Azure; SQLite for the tests and `make dev-runs` (the same code, SQLAlchemy). `DATABASE_URL` decides. The tables are created on start when missing and never dropped; new nullable columns are added to an existing database. Other changes to existing tables are migrations: numbered steps in `migrations()` in `runs/store.py`, each run once per database (`schema_version`) on start; a new database starts at the latest version. Migration 1 turned `result` from a line of text into JSON (`{"summary": …}`). The tests run on SQLite; `TEST_DATABASE_URL=postgresql://…/hiro_test make test-py tests/test_runs.py` also runs them on PostgreSQL (it empties that database: never point it at real data).
+**Where it runs:** PostgreSQL in Docker (`hiro-db`, data in the `hiro-db-data` volume) and on Azure; SQLite for the tests and `make dev-runs` (the same code, SQLAlchemy). `DATABASE_URL` decides.
+
+**Changing the tables: Alembic.** Every change is a revision in `backend/database/alembic/versions/` (`0001_baseline`: the tables as they were in December 2026; `0002`: documents outside the database). `python -m database upgrade` brings a database to the latest revision and rebuilds the `run_results` view; in Docker the one-shot `hiro-migrate` runs it before the service, which then refuses to start on an older database (`MIGRATE_ON_START=false`). Locally and in the tests the service upgrades on start. A database from before Alembic gets its old steps once (`database/legacy.py`, such as turning `result` from text into JSON) and is marked as at the baseline. Change `tables.py`, then add a revision; only add in one release, remove a column one release after the code stopped using it, and never edit a revision that has run.
+
+**The PDFs are not in the database** when `DOCUMENTS_URL` is set (Docker: `file:///data/documents`, the volume `hiro-documents`; Azure: `azure://<account>/<container>`, Blob Storage with the app's managed identity). `documents` then keeps each PDF's SHA-256 and `location`; `python -m database upgrade` moves PDFs still in the database out, checking each against its SHA-256. `DOCUMENT_RETENTION_DAYS` removes a stored run's PDF that many days after it was stored (`python -m database retention`, also run by `hiro-migrate`); the run, its reads and corrections stay, and `removed_at` says when. 0 keeps them. The tests run on SQLite; `TEST_DATABASE_URL=postgresql://…/hiro_test make test-py tests/test_runs.py` also runs them on PostgreSQL (it empties that database: never point it at real data).
 
 ### On Azure
 
 | Part | Azure service |
 |---|---|
 | `hiro-db` | **Azure Database for PostgreSQL – Flexible Server** (a small Burstable tier is enough to start), database `hiro`. Backups are automatic (point-in-time restore, 7 days by default, up to 35); turn on geo-redundant backup if the results must survive a region outage. Reach it privately (VNet integration or a private endpoint), not from the internet |
-| `hiro-runs` | **Azure Container Apps**, one replica, with `DATABASE_URL=postgresql://<user>:<password>@<server>.postgres.database.azure.com:5432/hiro?sslmode=require` as a secret (or from Key Vault). No volume: everything is in the database, so it can be restarted or redeployed freely |
-| `hiro-pipeline`, `hiro-web` | Azure Container Apps; the pipeline's keys as secrets |
+| `hiro-runs` | **Azure Container Apps**, one replica, with `DATABASE_URL=postgresql://<user>:<password>@<server>.postgres.database.azure.com:5432/hiro?sslmode=require` as a secret (or from Key Vault) and `DOCUMENTS_URL=azure://<account>/<container>`. No volume, so it can be restarted or redeployed freely; it also serves the web page |
+| `hiro-migrate` | a **Container Apps Job**, run before each new version: `python -m database upgrade retention` |
+| `hiro-pipeline` | Azure Container Apps, internal only; the pipeline's keys as secrets |
+| the PDFs | **Azure Blob Storage**, a private container |
 
 Afterwards the results are in that database: connect with `psql`, Azure Data Studio, pgAdmin or a BI tool (Power BI has a PostgreSQL connector) and query `run_results` as above. Use a separate read-only database user for that, not the service's own.
 
